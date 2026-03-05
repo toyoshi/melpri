@@ -1,0 +1,66 @@
+{
+  "template_id": "sample-box",
+  "unit": "mm",
+  "print_planes": [
+    {
+      "id": "front",
+      "label": "前面",
+      "origin": [25, 15, 50],
+      "u_axis": [1, 0, 0],
+      "v_axis": [0, 1, 0],
+      "bounds": { "type": "rect", "min": [-20, -12], "max": [20, 12] },
+      "safe_margin_mm": 2,
+      "default_depth_mm": 1.0,
+      "default_height_mm": 1.0,
+      "z_embed_mm": 0.2
+    },
+    {
+      "id": "back",
+      "label": "背面",
+      "origin": [25, 15, 0],
+      "u_axis": [-1, 0, 0],
+      "v_axis": [0, 1, 0],
+      "bounds": { "type": "rect", "min": [-20, -12], "max": [20, 12] },
+      "safe_margin_mm": 2,
+      "default_depth_mm": 1.0,
+      "default_height_mm": 1.0,
+      "z_embed_mm": 0.2
+    },
+    {
+      "id": "top",
+      "label": "天面",
+      "origin": [25, 30, 25],
+      "u_axis": [1, 0, 0],
+      "v_axis": [0, 0, -1],
+      "bounds": { "type": "rect", "min": [-20, -22], "max": [20, 22] },
+      "safe_margin_mm": 2,
+      "default_depth_mm": 1.0,
+      "default_height_mm": 1.0,
+      "z_embed_mm": 0.2
+    },
+    {
+      "id": "left",
+      "label": "左面",
+      "origin": [0, 15, 25],
+      "u_axis": [0, 0, -1],
+      "v_axis": [0, 1, 0],
+      "bounds": { "type": "rect", "min": [-22, -12], "max": [22, 12] },
+      "safe_margin_mm": 2,
+      "default_depth_mm": 1.0,
+      "default_height_mm": 1.0,
+      "z_embed_mm": 0.2
+    },
+    {
+      "id": "right",
+      "label": "右面",
+      "origin": [50, 15, 25],
+      "u_axis": [0, 0, 1],
+      "v_axis": [0, 1, 0],
+      "bounds": { "type": "rect", "min": [-22, -12], "max": [22, 12] },
+      "safe_margin_mm": 2,
+      "default_depth_mm": 1.0,
+      "default_height_mm": 1.0,
+      "z_embed_mm": 0.2
+    }
+  ]
+}
