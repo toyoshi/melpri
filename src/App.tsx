@@ -5,8 +5,10 @@ import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Viewer3D } from './components/Viewer3D';
 import { SvgUploader } from './components/SvgUploader';
-import type { TemplateMeta, PrintPlane } from './types/template';
+import { FileDropZone } from './components/FileDropZone';
+import type { PrintPlane } from './types/template';
 import type { ValidationResult } from './lib/validation';
+import { validateSvg } from './lib/validation';
 import { svgToPolygons } from './geometry/svgSampler';
 import { useManifold } from './hooks/useManifold';
 import {
@@ -22,9 +24,8 @@ import {
   downloadBlob,
 } from './lib/exportThreeMF';
 
-const TEMPLATE_BASE = '/templates/sample-box';
-
-type SourceMode = 'template' | 'custom';
+const DEFAULT_MODEL_URL = '/default-model.stl';
+const DEFAULT_SVG_URL = '/default-logo.svg';
 
 export interface LogoData {
   svgText: string;
@@ -43,12 +44,9 @@ export interface LogoParams {
 }
 
 function App() {
-  // Source mode
-  const [sourceMode, setSourceMode] = useState<SourceMode>('template');
   const [customGeometry, setCustomGeometry] = useState<THREE.BufferGeometry | null>(null);
   const [customFileName, setCustomFileName] = useState<string>('');
 
-  const [meta, setMeta] = useState<TemplateMeta | null>(null);
   const [selectedPlane, setSelectedPlane] = useState<PrintPlane | null>(null);
   const [faceError, setFaceError] = useState<string | null>(null);
   const [logo, setLogo] = useState<LogoData | null>(null);
@@ -87,14 +85,38 @@ function App() {
 
   const actualScaleMm = autoScale * params.scalePercent / 100;
 
-  // Load template meta (template mode)
+  // Auto-load default STL model on startup
   useEffect(() => {
-    if (sourceMode !== 'template') return;
-    fetch(`${TEMPLATE_BASE}/meta.json`)
-      .then((res) => res.json())
-      .then((data: TemplateMeta) => setMeta(data))
-      .catch((err) => console.error('Failed to load meta:', err));
-  }, [sourceMode]);
+    fetch(DEFAULT_MODEL_URL)
+      .then((res) => res.arrayBuffer())
+      .then((buffer) => {
+        const loader = new STLLoader();
+        const geometry = loader.parse(buffer);
+        if (!geometry.index) {
+          geometry.computeBoundingBox();
+        }
+        geometry.computeVertexNormals();
+        setCustomGeometry(geometry);
+        setCustomFileName('default-model.stl');
+      })
+      .catch((err) => console.error('Failed to load default model:', err));
+  }, []);
+
+  // Auto-load default SVG on startup
+  useEffect(() => {
+    fetch(DEFAULT_SVG_URL)
+      .then((res) => res.text())
+      .then((svgText) => {
+        const validation = validateSvg(svgText);
+        if (validation.valid) {
+          const { polygons, width, height } = svgToPolygons(svgText, 0.5);
+          if (polygons.length > 0) {
+            setLogo({ svgText, polygons, width, height });
+          }
+        }
+      })
+      .catch((err) => console.error('Failed to load default SVG:', err));
+  }, []);
 
   const handleMeshLoaded = useCallback((group: THREE.Group) => {
     templateGroupRef.current = group;
@@ -135,11 +157,8 @@ function App() {
     []
   );
 
-  // Handle STL/3MF file upload
-  const handleModelUpload = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
+  // Handle STL/3MF file upload (replaces current model)
+  const handleModelUpload = useCallback((file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase();
     if (ext !== 'stl' && ext !== '3mf') {
       setFaceError('Unsupported file format. Please upload .stl or .3mf');
@@ -159,7 +178,6 @@ function App() {
       if (ext === '3mf') {
         const loader = new ThreeMFLoader();
         const group = loader.parse(buffer);
-        // Merge all meshes in the group into a single BufferGeometry
         const geometries: THREE.BufferGeometry[] = [];
         group.traverse((child) => {
           if (child instanceof THREE.Mesh) {
@@ -177,7 +195,6 @@ function App() {
           : mergeGeometries(geometries);
         merged.computeVertexNormals();
         setCustomGeometry(merged);
-        console.log(`3MF loaded: ${file.name}, ${merged.getAttribute('position').count} vertices`);
       } else {
         const loader = new STLLoader();
         const geometry = loader.parse(buffer);
@@ -186,32 +203,31 @@ function App() {
         }
         geometry.computeVertexNormals();
         setCustomGeometry(geometry);
-        console.log(`STL loaded: ${file.name}, ${geometry.getAttribute('position').count} vertices`);
       }
     };
     reader.readAsArrayBuffer(file);
   }, []);
 
-  // Switch source mode
-  const handleModeSwitch = useCallback((mode: SourceMode) => {
-    setSourceMode(mode);
-    // Reset everything
+  // Reset to default model
+  const handleResetToDefault = useCallback(() => {
     setSelectedPlane(null);
     setFaceError(null);
-    setLogo(null);
     setLogoPreviewGeometry(null);
     setMergedPreviewGeometry(null);
-    setCustomGeometry(null);
-    setCustomFileName('');
     setError(null);
-    setParams({
-      mode: 'emboss',
-      heightMm: 1.0,
-      scalePercent: 100,
-      rotationDeg: 0,
-      offsetX: 0,
-      offsetY: 0,
-    });
+    fetch(DEFAULT_MODEL_URL)
+      .then((res) => res.arrayBuffer())
+      .then((buffer) => {
+        const loader = new STLLoader();
+        const geometry = loader.parse(buffer);
+        if (!geometry.index) {
+          geometry.computeBoundingBox();
+        }
+        geometry.computeVertexNormals();
+        setCustomGeometry(geometry);
+        setCustomFileName('default-model.stl');
+      })
+      .catch((err) => console.error('Failed to load default model:', err));
   }, []);
 
   // Fast logo preview (no boolean)
@@ -251,9 +267,8 @@ function App() {
     }
   }, [mod, logo, selectedPlane, params, actualScaleMm]);
 
-  // Debounced boolean preview: only for deboss (emboss stays as separate meshes)
+  // Debounced boolean preview: only for deboss
   useEffect(() => {
-    // Only merge preview for deboss mode
     if (params.mode === 'emboss' || isAdjusting || !mod || !logo || !selectedPlane || !templateGroupRef.current) {
       setMergedPreviewGeometry(null);
       return;
@@ -287,7 +302,6 @@ function App() {
         setMergedPreviewGeometry(geometry);
       } catch (err) {
         console.error('Boolean preview failed:', err);
-        // Keep showing separate meshes on failure
         setMergedPreviewGeometry(null);
       }
     }, 300);
@@ -337,7 +351,7 @@ function App() {
     }
   }, [mod, logo, selectedPlane, params, actualScaleMm]);
 
-  // Download: multi-body (emboss only; deboss falls back to merged single)
+  // Download: multi-body
   const handleDownloadMultiColor = useCallback(async () => {
     if (!mod || !logo || !selectedPlane || !templateGroupRef.current) return;
 
@@ -362,7 +376,6 @@ function App() {
       const logoManifold = createLogoManifold(mod, logoMeshParams);
 
       if (params.mode === 'deboss') {
-        // Deboss: single merged result (same as single-color)
         const result = booleanOp(templateManifold, logoManifold, 'deboss');
         const mesh = result.getMesh();
         const blob = await exportThreeMF(
@@ -372,7 +385,6 @@ function App() {
         );
         downloadBlob(blob, `melpri-deboss-${Date.now()}.3mf`);
       } else {
-        // Emboss: two separate objects with colors
         const tMesh = templateManifold.getMesh();
         const lMesh = logoManifold.getMesh();
 
@@ -432,65 +444,48 @@ function App() {
             overflowY: 'auto',
           }}
         >
-          {/* Source mode toggle */}
+          {/* 3D Model */}
           <div style={{ marginBottom: '16px' }}>
             <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
-              Model source
+              3D Model
             </div>
-            <div style={{ display: 'flex', gap: '4px' }}>
-              {([
-                ['template', 'Template'],
-                ['custom', 'Upload 3D'],
-              ] as const).map(([mode, label]) => (
+            <FileDropZone
+              accept=".stl,.3mf"
+              label="Drop STL/3MF or click to browse"
+              onFile={handleModelUpload}
+            />
+            {customFileName && (
+              <div
+                style={{
+                  marginTop: '6px',
+                  padding: '6px 8px',
+                  backgroundColor: '#e8f5e9',
+                  borderRadius: '4px',
+                  fontSize: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                }}
+              >
+                <span>{customFileName}</span>
                 <button
-                  key={mode}
-                  onClick={() => handleModeSwitch(mode)}
+                  onClick={handleResetToDefault}
                   style={{
-                    flex: 1,
-                    padding: '6px',
-                    fontSize: '12px',
-                    border: sourceMode === mode ? '2px solid #1976d2' : '1px solid #ccc',
-                    borderRadius: '4px',
-                    backgroundColor: sourceMode === mode ? '#e3f2fd' : '#fff',
+                    padding: '2px 8px',
+                    fontSize: '11px',
                     cursor: 'pointer',
-                    fontWeight: sourceMode === mode ? 600 : 400,
+                    border: '1px solid #999',
+                    borderRadius: '3px',
+                    backgroundColor: '#fff',
                   }}
                 >
-                  {label}
+                  Reset
                 </button>
-              ))}
-            </div>
+              </div>
+            )}
           </div>
 
-          {/* Custom model upload */}
-          {sourceMode === 'custom' && (
-            <div style={{ marginBottom: '16px' }}>
-              <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
-                3D Model File
-              </div>
-              <input
-                type="file"
-                accept=".stl,.3mf"
-                onChange={handleModelUpload}
-                style={{ fontSize: '12px', width: '100%' }}
-              />
-              {customFileName && (
-                <div
-                  style={{
-                    marginTop: '6px',
-                    padding: '6px 8px',
-                    backgroundColor: '#e8f5e9',
-                    borderRadius: '4px',
-                    fontSize: '12px',
-                  }}
-                >
-                  ✓ {customFileName}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Step 1: SVG upload */}
+          {/* SVG Logo */}
           <div style={{ marginBottom: '16px' }}>
             <div
               style={{
@@ -500,7 +495,7 @@ function App() {
                 color: logo ? '#00aa55' : '#333',
               }}
             >
-              1. Upload SVG logo
+              SVG Logo
             </div>
             <SvgUploader disabled={false} onSvgLoaded={handleSvgLoaded} />
             {svgErrors.length > 0 && (
@@ -556,7 +551,7 @@ function App() {
             )}
           </div>
 
-          {/* Step 2: Face selection */}
+          {/* Face selection */}
           <div style={{ marginBottom: '16px' }}>
             <div
               style={{
@@ -566,7 +561,7 @@ function App() {
                 color: selectedPlane ? '#00aa55' : '#333',
               }}
             >
-              2. Select a face
+              Face
             </div>
             {selectedPlane ? (
               <div
@@ -580,7 +575,7 @@ function App() {
                   alignItems: 'center',
                 }}
               >
-                <span>✓ <strong>{selectedPlane.label}</strong></span>
+                <span><strong>{selectedPlane.label}</strong></span>
                 <button
                   onClick={() => setSelectedPlane(null)}
                   style={{
@@ -597,9 +592,7 @@ function App() {
               </div>
             ) : (
               <div style={{ fontSize: '12px', color: '#888' }}>
-                {sourceMode === 'custom' && !customGeometry
-                  ? 'Upload a 3D model first (.stl / .3mf)'
-                  : 'Click a flat face on the 3D model'}
+                Click a flat face on the 3D model
               </div>
             )}
             {faceError && (
@@ -618,7 +611,7 @@ function App() {
             )}
           </div>
 
-          {/* Step 3: Parameters */}
+          {/* Parameters */}
           <div style={{ marginBottom: '16px' }}>
             <div
               style={{
@@ -628,7 +621,7 @@ function App() {
                 color: canGenerate ? '#00aa55' : '#ccc',
               }}
             >
-              3. Adjust parameters
+              Parameters
             </div>
             {canGenerate && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -727,13 +720,13 @@ function App() {
                   </div>
                 )}
                 {logoPreviewGeometry && !error && (
-                  <div style={{ fontSize: '11px', color: '#00aa55' }}>✓ Logo preview ready</div>
+                  <div style={{ fontSize: '11px', color: '#00aa55' }}>Logo preview ready</div>
                 )}
               </div>
             )}
           </div>
 
-          {/* Step 4: Download */}
+          {/* Download */}
           <div style={{ marginBottom: '16px' }}>
             <div
               style={{
@@ -743,7 +736,7 @@ function App() {
                 color: logoPreviewGeometry ? '#00aa55' : '#ccc',
               }}
             >
-              4. Download 3MF
+              Download 3MF
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <button
@@ -761,7 +754,7 @@ function App() {
                   cursor: logoPreviewGeometry ? 'pointer' : 'default',
                 }}
               >
-                {exporting ? 'Exporting...' : 'Download 3MF (single color)'}
+                {exporting ? 'Exporting...' : 'Single color'}
               </button>
               <button
                 disabled={!logoPreviewGeometry || exporting}
@@ -778,7 +771,7 @@ function App() {
                   cursor: logoPreviewGeometry ? 'pointer' : 'default',
                 }}
               >
-                {exporting ? 'Exporting...' : 'Download 3MF (multi-color)'}
+                {exporting ? 'Exporting...' : 'Multi-color'}
               </button>
             </div>
           </div>
@@ -786,9 +779,8 @@ function App() {
 
         <main style={{ flex: 1, position: 'relative' }}>
           <Viewer3D
-            templateUrl={sourceMode === 'template' ? `${TEMPLATE_BASE}/box.3mf` : undefined}
-            customGeometry={sourceMode === 'custom' ? customGeometry : undefined}
-            meta={sourceMode === 'template' ? meta : null}
+            customGeometry={customGeometry}
+            meta={null}
             selectedPlane={selectedPlane}
             planeLocked={planeLocked}
             onPlaneSelect={handlePlaneSelect}
