@@ -23,6 +23,7 @@ import {
   exportThreeMFMultiBody,
   downloadBlob,
 } from './lib/exportThreeMF';
+import { autoDetectLargestFace } from './geometry/faceDetector';
 
 const DEFAULT_MODEL_URL = '/default-model.stl';
 const DEFAULT_SVG_URL = '/default-logo.svg';
@@ -92,6 +93,8 @@ function App() {
       .then((buffer) => {
         const loader = new STLLoader();
         const geometry = loader.parse(buffer);
+        // Rotate from Z-up (3D print convention) to Y-up (Three.js convention)
+        geometry.rotateX(-Math.PI / 2);
         if (!geometry.index) {
           geometry.computeBoundingBox();
         }
@@ -117,6 +120,16 @@ function App() {
       })
       .catch((err) => console.error('Failed to load default SVG:', err));
   }, []);
+
+  // Auto-detect largest face when geometry changes and no face is selected
+  useEffect(() => {
+    if (!customGeometry || selectedPlane) return;
+    const result = autoDetectLargestFace(customGeometry);
+    if (result) {
+      console.log(`Auto-detected face: ${result.area.toFixed(0)}mm²`);
+      setSelectedPlane(result.plane);
+    }
+  }, [customGeometry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleMeshLoaded = useCallback((group: THREE.Group) => {
     templateGroupRef.current = group;
@@ -198,6 +211,7 @@ function App() {
       } else {
         const loader = new STLLoader();
         const geometry = loader.parse(buffer);
+        geometry.rotateX(-Math.PI / 2);
         if (!geometry.index) {
           geometry.computeBoundingBox();
         }
@@ -220,6 +234,7 @@ function App() {
       .then((buffer) => {
         const loader = new STLLoader();
         const geometry = loader.parse(buffer);
+        geometry.rotateX(-Math.PI / 2);
         if (!geometry.index) {
           geometry.computeBoundingBox();
         }

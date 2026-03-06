@@ -324,6 +324,134 @@ export function detectFaceRegion(
 }
 
 /**
+ * Automatically detect the largest flat face on a geometry.
+ * Iterates through all triangles, flood-fills coplanar regions,
+ * and returns the PrintPlane of the largest region.
+ */
+export function autoDetectLargestFace(
+  geometry: THREE.BufferGeometry,
+  options: Partial<FaceDetectorOptions> = {}
+): { plane: PrintPlane; area: number } | null {
+  const opts = { ...DEFAULT_OPTIONS, ...options };
+  const cosThreshold = Math.cos((opts.angleTolerance * Math.PI) / 180);
+
+  const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const index = geometry.getIndex();
+  const triCount = index ? index.count / 3 : position.count / 3;
+
+  if (triCount === 0) return null;
+
+  // Build adjacency once
+  const adjacency = index
+    ? buildAdjacency(index, triCount)
+    : buildAdjacencyNonIndexed(position, triCount);
+
+  const claimed = new Set<number>(); // triangles already assigned to a region
+  let bestRegion: number[] | null = null;
+  let bestArea = 0;
+  let bestSeedNormal: THREE.Vector3 | null = null;
+
+  for (let seedIdx = 0; seedIdx < triCount; seedIdx++) {
+    if (claimed.has(seedIdx)) continue;
+
+    const seedNormal = getTriangleNormal(position, index, seedIdx);
+    if (seedNormal.lengthSq() < 0.01) {
+      claimed.add(seedIdx);
+      continue;
+    }
+
+    // Flood-fill from this seed
+    const region: number[] = [];
+    const localVisited = new Set<number>([seedIdx]);
+    const queue: number[] = [seedIdx];
+
+    while (queue.length > 0) {
+      const current = queue.pop()!;
+      const normal = getTriangleNormal(position, index, current);
+      const dot = normal.dot(seedNormal);
+      if (dot < cosThreshold) continue;
+
+      region.push(current);
+      claimed.add(current);
+
+      const neighbors = adjacency.get(current) ?? [];
+      for (const neighbor of neighbors) {
+        if (!localVisited.has(neighbor)) {
+          localVisited.add(neighbor);
+          queue.push(neighbor);
+        }
+      }
+    }
+
+    // Compute area of this region
+    let totalArea = 0;
+    for (const triIdx of region) {
+      const [a, b, c] = getTriangleVertices(position, index, triIdx);
+      totalArea += triangleArea(a, b, c);
+    }
+
+    if (totalArea > bestArea && totalArea >= opts.minAreaMm2) {
+      bestArea = totalArea;
+      bestRegion = region;
+      bestSeedNormal = seedNormal;
+    }
+  }
+
+  if (!bestRegion || !bestSeedNormal) return null;
+
+  // Build PrintPlane from the best region (same logic as detectFaceRegion)
+  const regionVertices: THREE.Vector3[] = [];
+  for (const triIdx of bestRegion) {
+    const [a, b, c] = getTriangleVertices(position, index, triIdx);
+    regionVertices.push(a, b, c);
+  }
+
+  const centroid = new THREE.Vector3();
+  for (const v of regionVertices) centroid.add(v);
+  centroid.divideScalar(regionVertices.length);
+
+  const normal = bestSeedNormal.clone().normalize();
+  let u: THREE.Vector3;
+  if (Math.abs(normal.y) < 0.9) {
+    u = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), normal).normalize();
+  } else {
+    u = new THREE.Vector3().crossVectors(new THREE.Vector3(1, 0, 0), normal).normalize();
+  }
+  const v = new THREE.Vector3().crossVectors(normal, u).normalize();
+
+  let minU = Infinity, maxU = -Infinity;
+  let minV = Infinity, maxV = -Infinity;
+  for (const vert of regionVertices) {
+    const diff = new THREE.Vector3().subVectors(vert, centroid);
+    const pu = diff.dot(u);
+    const pv = diff.dot(v);
+    minU = Math.min(minU, pu); maxU = Math.max(maxU, pu);
+    minV = Math.min(minV, pv); maxV = Math.max(maxV, pv);
+  }
+
+  const origin = centroid.clone().addScaledVector(u, minU).addScaledVector(v, minV);
+
+  const plane: PrintPlane = {
+    id: `auto-face`,
+    label: `Auto-detected face (${bestArea.toFixed(0)}mm²)`,
+    origin: [origin.x, origin.y, origin.z],
+    u_axis: [u.x, u.y, u.z],
+    v_axis: [v.x, v.y, v.z],
+    bounds: {
+      type: 'rect',
+      min: [0, 0],
+      max: [maxU - minU, maxV - minV],
+    },
+    safe_margin_mm: 1.0,
+    default_depth_mm: 1.0,
+    default_height_mm: 1.0,
+    z_embed_mm: 0.2,
+  };
+
+  return { plane, area: bestArea };
+}
+
+/**
  * Find the triangle index from a raycast intersection.
  * Works with both indexed and non-indexed geometry.
  */

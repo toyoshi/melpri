@@ -23,7 +23,7 @@ export function polygonsToCrossSection(
  * The extrusion goes from z=0 to z=height along the Z axis.
  */
 export function extrudeCrossSection(
-  mod: ManifoldToplevel,
+  _mod: ManifoldToplevel,
   crossSection: CrossSection,
   height: number
 ): Manifold {

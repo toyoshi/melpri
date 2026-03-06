@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /**
  * Extract a clean indexed geometry from a Three.js Group (loaded from 3MF).
@@ -39,11 +39,8 @@ export function extractMeshData(group: THREE.Group): {
         geo.setIndex(new THREE.BufferAttribute(indices, 1));
       }
     }
-    merged = mergeVertices(
-      THREE.BufferGeometryUtils
-        ? THREE.BufferGeometryUtils.mergeGeometries(geometries)
-        : mergeGeometriesManual(geometries)
-    );
+    const mergedRaw = mergeGeometries(geometries);
+    merged = mergedRaw ? mergeVertices(mergedRaw) : mergeGeometriesManual(geometries);
   }
 
   // Ensure indexed
@@ -73,7 +70,7 @@ export function extractMeshData(group: THREE.Group): {
   const indexAttr = merged.index!;
   const indices = new Uint32Array(indexAttr.count);
   for (let i = 0; i < indexAttr.count; i++) {
-    indices[i] = indexAttr.getComponent(i);
+    indices[i] = indexAttr.getX(i);
   }
 
   return { positions, indices };
@@ -97,7 +94,7 @@ function mergeGeometriesManual(
 
     if (geo.index) {
       for (let i = 0; i < geo.index.count; i++) {
-        indices.push(geo.index.getComponent(i) + vertexOffset);
+        indices.push(geo.index.getX(i) + vertexOffset);
       }
     } else {
       for (let i = 0; i < posAttr.count; i++) {
