@@ -2,6 +2,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import type { PrintPlane, TemplateMeta } from '../types/template';
 import {
   findHitPlane,
@@ -9,6 +10,7 @@ import {
   createBoundsOutline,
   planeNormal,
 } from '../geometry/planeMath';
+import { detectFaceRegion, getHitTriangleIndex } from '../geometry/faceDetector';
 
 export interface LogoPreviewParams {
   scaleMm: number;
@@ -19,11 +21,15 @@ export interface LogoPreviewParams {
 }
 
 interface Viewer3DProps {
-  templateUrl: string;
+  /** URL for template 3MF (template mode) */
+  templateUrl?: string;
+  /** User-uploaded STL geometry (custom mode) */
+  customGeometry?: THREE.BufferGeometry | null;
   meta: TemplateMeta | null;
   selectedPlane: PrintPlane | null;
   planeLocked: boolean;
   onPlaneSelect: (plane: PrintPlane | null) => void;
+  onFaceDetectError?: (message: string) => void;
   onMeshLoaded?: (mesh: THREE.Group) => void;
   logoPolygons: [number, number][][] | null;
   logoParams: LogoPreviewParams | null;
@@ -32,10 +38,12 @@ interface Viewer3DProps {
 
 export function Viewer3D({
   templateUrl,
+  customGeometry,
   meta,
   selectedPlane,
   planeLocked,
   onPlaneSelect,
+  onFaceDetectError,
   onMeshLoaded,
   logoPolygons,
   logoParams,
@@ -55,6 +63,8 @@ export function Viewer3D({
     raycaster: THREE.Raycaster;
     mouse: THREE.Vector2;
   } | null>(null);
+
+  const isCustomMode = !!customGeometry;
 
   // Scene initialization
   useEffect(() => {
@@ -80,7 +90,7 @@ export function Viewer3D({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.1;
-    controls.target.set(25, 15, 25);
+    controls.target.set(0, 0, 0);
     controls.update();
 
     // Lights
@@ -133,10 +143,10 @@ export function Viewer3D({
     };
   }, []);
 
-  // Load 3MF template
+  // Load 3MF template (template mode)
   useEffect(() => {
     const ctx = sceneRef.current;
-    if (!ctx) return;
+    if (!ctx || !templateUrl || isCustomMode) return;
 
     if (ctx.templateGroup) {
       ctx.scene.remove(ctx.templateGroup);
@@ -159,13 +169,43 @@ export function Viewer3D({
         ctx.scene.add(group);
         ctx.templateGroup = group;
         onMeshLoaded?.(group);
+
+        // Auto-fit camera
+        fitCameraToObject(ctx.camera, ctx.controls, group);
       },
       undefined,
       (error) => console.error('3MF load error:', error)
     );
-  }, [templateUrl, onMeshLoaded]);
+  }, [templateUrl, onMeshLoaded, isCustomMode]);
 
-  // Show plane bounds only when not locked (during face selection)
+  // Load custom STL geometry (custom mode)
+  useEffect(() => {
+    const ctx = sceneRef.current;
+    if (!ctx || !customGeometry) return;
+
+    // Remove old
+    if (ctx.templateGroup) {
+      ctx.scene.remove(ctx.templateGroup);
+      ctx.templateGroup = null;
+    }
+
+    const material = new THREE.MeshPhongMaterial({
+      color: 0x4a90d9,
+      specular: 0x111111,
+      shininess: 30,
+    });
+    const mesh = new THREE.Mesh(customGeometry, material);
+    const group = new THREE.Group();
+    group.add(mesh);
+    ctx.scene.add(group);
+    ctx.templateGroup = group;
+    onMeshLoaded?.(group);
+
+    // Auto-fit camera
+    fitCameraToObject(ctx.camera, ctx.controls, group);
+  }, [customGeometry, onMeshLoaded]);
+
+  // Show plane bounds only when not locked (template mode only)
   useEffect(() => {
     const ctx = sceneRef.current;
     if (!ctx) return;
@@ -173,15 +213,14 @@ export function Viewer3D({
     ctx.boundsHelpers.forEach((h) => ctx.scene.remove(h));
     ctx.boundsHelpers = [];
 
-    // Hide bounds once plane is locked
-    if (!meta || planeLocked) return;
+    if (!meta || planeLocked || isCustomMode) return;
 
     for (const plane of meta.print_planes) {
       const outline = createBoundsOutline(plane, 0x888888);
       ctx.scene.add(outline);
       ctx.boundsHelpers.push(outline);
     }
-  }, [meta, planeLocked]);
+  }, [meta, planeLocked, isCustomMode]);
 
   // Highlight selected plane — auto-hide after 1.5s
   useEffect(() => {
@@ -199,7 +238,6 @@ export function Viewer3D({
     ctx.scene.add(outline);
     ctx.selectedHelpers.push(helper, outline);
 
-    // Auto-hide after 1.5 seconds
     const timer = setTimeout(() => {
       ctx.selectedHelpers.forEach((h) => ctx.scene.remove(h));
       ctx.selectedHelpers = [];
@@ -258,20 +296,17 @@ export function Viewer3D({
     }
   }, [selectedPlane, logoPolygons, logoParams]);
 
-  // Show logo as separate colored mesh (no boolean — fast preview)
-  // Template stays visible, logo overlays with a different color
+  // Show logo as separate colored mesh
   useEffect(() => {
     const ctx = sceneRef.current;
     if (!ctx) return;
 
-    // Remove old logo mesh
     if (ctx.logoMesh) {
       ctx.scene.remove(ctx.logoMesh);
       ctx.logoMesh = null;
     }
 
     if (logoGeometry && logoParams) {
-      // Emboss = green, Deboss = orange
       const color = logoParams.mode === 'emboss' ? 0x44bb77 : 0xdd7744;
       const material = new THREE.MeshPhongMaterial({
         color,
@@ -283,17 +318,16 @@ export function Viewer3D({
       ctx.logoMesh = mesh;
     }
 
-    // Template always visible
     if (ctx.templateGroup) ctx.templateGroup.visible = true;
   }, [logoGeometry, logoParams?.mode]);
 
-  // Click handler for plane selection (disabled when locked)
+  // Click handler
   const handleClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       if (planeLocked) return;
 
       const ctx = sceneRef.current;
-      if (!ctx || !ctx.templateGroup || !meta) return;
+      if (!ctx || !ctx.templateGroup) return;
 
       const rect = containerRef.current!.getBoundingClientRect();
       ctx.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -313,19 +347,50 @@ export function Viewer3D({
       }
 
       const hit = intersects[0];
-      const hitPoint = hit.point;
-      const hitNormal = hit.face?.normal
-        ? hit.face.normal
-            .clone()
-            .transformDirection(hit.object.matrixWorld)
-            .normalize()
-        : new THREE.Vector3(0, 1, 0);
 
-      const plane = findHitPlane(hitPoint, hitNormal, meta.print_planes);
-      onPlaneSelect(plane);
+      if (isCustomMode) {
+        // Custom mode: detect face region from hit triangle
+        const hitMesh = hit.object as THREE.Mesh;
+        const geom = hitMesh.geometry;
+
+        // Apply world transform to get geometry in world space
+        const worldGeom = geom.clone();
+        worldGeom.applyMatrix4(hitMesh.matrixWorld);
+
+        const triIndex = getHitTriangleIndex(hit);
+        if (triIndex === null) {
+          onFaceDetectError?.('Could not determine hit triangle');
+          return;
+        }
+
+        const result = detectFaceRegion(worldGeom, triIndex);
+        if (result.plane) {
+          console.log(`Face detected: ${result.area.toFixed(0)}mm², ${result.plane.label}`);
+          onPlaneSelect(result.plane);
+        } else {
+          console.warn('Face rejected:', result.reason);
+          onFaceDetectError?.(result.reason);
+        }
+      } else {
+        // Template mode: use predefined planes from meta.json
+        if (!meta) return;
+
+        const hitPoint = hit.point;
+        const hitNormal = hit.face?.normal
+          ? hit.face.normal
+              .clone()
+              .transformDirection(hit.object.matrixWorld)
+              .normalize()
+          : new THREE.Vector3(0, 1, 0);
+
+        const plane = findHitPlane(hitPoint, hitNormal, meta.print_planes);
+        onPlaneSelect(plane);
+      }
     },
-    [meta, onPlaneSelect, planeLocked]
+    [meta, onPlaneSelect, onFaceDetectError, planeLocked, isCustomMode]
   );
+
+  const canClick = !planeLocked && (isCustomMode || !!meta);
 
   return (
     <div
@@ -335,8 +400,32 @@ export function Viewer3D({
         width: '100%',
         height: '100%',
         minHeight: '500px',
-        cursor: !planeLocked && meta ? 'crosshair' : 'default',
+        cursor: canClick ? 'crosshair' : 'default',
       }}
     />
   );
+}
+
+/**
+ * Auto-fit camera to show the loaded object.
+ */
+function fitCameraToObject(
+  camera: THREE.PerspectiveCamera,
+  controls: OrbitControls,
+  object: THREE.Object3D
+) {
+  const box = new THREE.Box3().setFromObject(object);
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z);
+  const distance = maxDim * 2;
+
+  controls.target.copy(center);
+  camera.position.set(
+    center.x + distance * 0.7,
+    center.y + distance * 0.5,
+    center.z + distance * 0.7
+  );
+  camera.updateProjectionMatrix();
+  controls.update();
 }

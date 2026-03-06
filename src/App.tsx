@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import * as THREE from 'three';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { Viewer3D } from './components/Viewer3D';
 import { SvgUploader } from './components/SvgUploader';
 import type { TemplateMeta, PrintPlane } from './types/template';
@@ -21,6 +22,8 @@ import {
 
 const TEMPLATE_BASE = '/templates/sample-box';
 
+type SourceMode = 'template' | 'custom';
+
 export interface LogoData {
   svgText: string;
   polygons: [number, number][][];
@@ -31,15 +34,21 @@ export interface LogoData {
 export interface LogoParams {
   mode: 'emboss' | 'deboss';
   heightMm: number;
-  scalePercent: number; // 1-300, 100 = fit to plane
+  scalePercent: number;
   rotationDeg: number;
   offsetX: number;
   offsetY: number;
 }
 
 function App() {
+  // Source mode
+  const [sourceMode, setSourceMode] = useState<SourceMode>('template');
+  const [customGeometry, setCustomGeometry] = useState<THREE.BufferGeometry | null>(null);
+  const [customFileName, setCustomFileName] = useState<string>('');
+
   const [meta, setMeta] = useState<TemplateMeta | null>(null);
   const [selectedPlane, setSelectedPlane] = useState<PrintPlane | null>(null);
+  const [faceError, setFaceError] = useState<string | null>(null);
   const [logo, setLogo] = useState<LogoData | null>(null);
   const [svgErrors, setSvgErrors] = useState<string[]>([]);
   const [svgWarnings, setSvgWarnings] = useState<string[]>([]);
@@ -52,7 +61,6 @@ function App() {
   const { manifold: mod, loading: manifoldLoading, error: manifoldError } = useManifold();
   const templateGroupRef = useRef<THREE.Group | null>(null);
 
-  // Logo parameters with defaults
   const [params, setParams] = useState<LogoParams>({
     mode: 'emboss',
     heightMm: 1.0,
@@ -62,10 +70,8 @@ function App() {
     offsetY: 0,
   });
 
-  // Plane is locked once selected (no re-selection)
   const planeLocked = !!selectedPlane;
 
-  // Auto-compute base scale (100% = fit to plane bounds)
   const autoScale = useMemo(() => {
     if (!logo || !selectedPlane) return 1.0;
     const { min, max } = selectedPlane.bounds;
@@ -75,25 +81,30 @@ function App() {
     return Math.min(planeW / logo.width, planeH / logo.height);
   }, [logo, selectedPlane]);
 
-  // Actual scale in mm/unit = autoScale * percent / 100
   const actualScaleMm = autoScale * params.scalePercent / 100;
 
+  // Load template meta (template mode)
   useEffect(() => {
+    if (sourceMode !== 'template') return;
     fetch(`${TEMPLATE_BASE}/meta.json`)
       .then((res) => res.json())
       .then((data: TemplateMeta) => setMeta(data))
       .catch((err) => console.error('Failed to load meta:', err));
-  }, []);
+  }, [sourceMode]);
 
   const handleMeshLoaded = useCallback((group: THREE.Group) => {
     templateGroupRef.current = group;
-    console.log('Template loaded:', group);
   }, []);
 
   const handlePlaneSelect = useCallback((plane: PrintPlane | null) => {
     if (plane !== null) {
       setSelectedPlane(plane);
+      setFaceError(null);
     }
+  }, []);
+
+  const handleFaceDetectError = useCallback((message: string) => {
+    setFaceError(message);
   }, []);
 
   const handleSvgLoaded = useCallback(
@@ -116,14 +127,63 @@ function App() {
 
       setLogo({ svgText, polygons, width, height });
       setParams((p) => ({ ...p, scalePercent: 100 }));
-      console.log(
-        `SVG loaded: ${polygons.length} polygons, ${width.toFixed(1)}x${height.toFixed(1)}`
-      );
     },
     []
   );
 
-  // Fast logo preview: just extrude + transform, NO boolean (instant)
+  // Handle STL file upload
+  const handleStlUpload = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setCustomFileName(file.name);
+    // Reset state for new model
+    setSelectedPlane(null);
+    setFaceError(null);
+    setLogoPreviewGeometry(null);
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const buffer = e.target?.result as ArrayBuffer;
+      const loader = new STLLoader();
+      const geometry = loader.parse(buffer);
+
+      // Ensure geometry has an index for adjacency detection
+      if (!geometry.index) {
+        geometry.computeBoundingBox();
+      }
+      geometry.computeVertexNormals();
+
+      setCustomGeometry(geometry);
+      console.log(
+        `STL loaded: ${file.name}, ${geometry.getAttribute('position').count} vertices`
+      );
+    };
+    reader.readAsArrayBuffer(file);
+  }, []);
+
+  // Switch source mode
+  const handleModeSwitch = useCallback((mode: SourceMode) => {
+    setSourceMode(mode);
+    // Reset everything
+    setSelectedPlane(null);
+    setFaceError(null);
+    setLogo(null);
+    setLogoPreviewGeometry(null);
+    setCustomGeometry(null);
+    setCustomFileName('');
+    setError(null);
+    setParams({
+      mode: 'emboss',
+      heightMm: 1.0,
+      scalePercent: 100,
+      rotationDeg: 0,
+      offsetX: 0,
+      offsetY: 0,
+    });
+  }, []);
+
+  // Fast logo preview (no boolean)
   useEffect(() => {
     if (!mod || !logo || !selectedPlane) {
       setLogoPreviewGeometry(null);
@@ -160,7 +220,7 @@ function App() {
 
   const canGenerate = !!selectedPlane && !!logo && !!mod;
 
-  // Download: run boolean merge at download time (one-shot)
+  // Download: boolean merge
   const handleDownloadMerged = useCallback(async () => {
     if (!mod || !logo || !selectedPlane || !templateGroupRef.current) return;
 
@@ -200,7 +260,7 @@ function App() {
     }
   }, [mod, logo, selectedPlane, params, actualScaleMm]);
 
-  // Download: multi-body (template + logo as separate objects for multi-color)
+  // Download: multi-body
   const handleDownloadMultiColor = useCallback(async () => {
     if (!mod || !logo || !selectedPlane || !templateGroupRef.current) return;
 
@@ -224,8 +284,6 @@ function App() {
       };
       const logoManifold = createLogoManifold(mod, logoMeshParams);
 
-      // For deboss: template needs the hole cut out
-      // For emboss: template stays as-is
       const finalTemplate =
         params.mode === 'deboss'
           ? templateManifold.subtract(logoManifold)
@@ -245,8 +303,8 @@ function App() {
           triVerts: new Uint32Array(lMesh.triVerts),
           numProp: lMesh.numProp,
         },
-        '#4A90D9', // template color (blue)
-        params.mode === 'emboss' ? '#44BB77' : '#DD7744' // logo color
+        '#4A90D9',
+        params.mode === 'emboss' ? '#44BB77' : '#DD7744'
       );
       downloadBlob(blob, `melpri-${params.mode}-multicolor-${Date.now()}.3mf`);
     } catch (err) {
@@ -269,37 +327,83 @@ function App() {
           gap: '12px',
         }}
       >
-        <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 600 }}>
-          Melpri
-        </h1>
-        <span style={{ fontSize: '13px', opacity: 0.7 }}>
-          3D Logo Customizer
-        </span>
+        <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 600 }}>Melpri</h1>
+        <span style={{ fontSize: '13px', opacity: 0.7 }}>3D Logo Customizer</span>
         {manifoldLoading && (
-          <span style={{ fontSize: '12px', color: '#ffd700' }}>
-            Loading WASM...
-          </span>
+          <span style={{ fontSize: '12px', color: '#ffd700' }}>Loading WASM...</span>
         )}
         {manifoldError && (
-          <span style={{ fontSize: '12px', color: '#ff4444' }}>
-            WASM Error: {manifoldError}
-          </span>
+          <span style={{ fontSize: '12px', color: '#ff4444' }}>WASM Error: {manifoldError}</span>
         )}
       </header>
 
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         <aside
           style={{
-            width: '280px',
+            width: '300px',
             padding: '16px',
             backgroundColor: '#fafafa',
             borderRight: '1px solid #e0e0e0',
             overflowY: 'auto',
           }}
         >
-          <h3 style={{ margin: '0 0 12px', fontSize: '14px' }}>
-            Template: Sample Box
-          </h3>
+          {/* Source mode toggle */}
+          <div style={{ marginBottom: '16px' }}>
+            <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
+              Model source
+            </div>
+            <div style={{ display: 'flex', gap: '4px' }}>
+              {([
+                ['template', 'Template'],
+                ['custom', 'Upload STL'],
+              ] as const).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  onClick={() => handleModeSwitch(mode)}
+                  style={{
+                    flex: 1,
+                    padding: '6px',
+                    fontSize: '12px',
+                    border: sourceMode === mode ? '2px solid #1976d2' : '1px solid #ccc',
+                    borderRadius: '4px',
+                    backgroundColor: sourceMode === mode ? '#e3f2fd' : '#fff',
+                    cursor: 'pointer',
+                    fontWeight: sourceMode === mode ? 600 : 400,
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Custom STL upload */}
+          {sourceMode === 'custom' && (
+            <div style={{ marginBottom: '16px' }}>
+              <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
+                STL File
+              </div>
+              <input
+                type="file"
+                accept=".stl"
+                onChange={handleStlUpload}
+                style={{ fontSize: '12px', width: '100%' }}
+              />
+              {customFileName && (
+                <div
+                  style={{
+                    marginTop: '6px',
+                    padding: '6px 8px',
+                    backgroundColor: '#e8f5e9',
+                    borderRadius: '4px',
+                    fontSize: '12px',
+                  }}
+                >
+                  ✓ {customFileName}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Step 1: SVG upload */}
           <div style={{ marginBottom: '16px' }}>
@@ -362,13 +466,12 @@ function App() {
                   fontSize: '12px',
                 }}
               >
-                {logo.polygons.length} shape(s), {logo.width.toFixed(1)} x{' '}
-                {logo.height.toFixed(1)}
+                {logo.polygons.length} shape(s), {logo.width.toFixed(1)} x {logo.height.toFixed(1)}
               </div>
             )}
           </div>
 
-          {/* Step 2: Plane selection (locked after first pick) */}
+          {/* Step 2: Face selection */}
           <div style={{ marginBottom: '16px' }}>
             <div
               style={{
@@ -389,11 +492,27 @@ function App() {
                   fontSize: '13px',
                 }}
               >
-                ✓ <strong>{selectedPlane.label}</strong> ({selectedPlane.id})
+                ✓ <strong>{selectedPlane.label}</strong>
               </div>
             ) : (
               <div style={{ fontSize: '12px', color: '#888' }}>
-                Click a face on the 3D model
+                {sourceMode === 'custom' && !customGeometry
+                  ? 'Upload an STL file first'
+                  : 'Click a flat face on the 3D model'}
+              </div>
+            )}
+            {faceError && (
+              <div
+                style={{
+                  marginTop: '6px',
+                  fontSize: '12px',
+                  color: '#d32f2f',
+                  padding: '4px 8px',
+                  backgroundColor: '#ffebee',
+                  borderRadius: '3px',
+                }}
+              >
+                {faceError}
               </div>
             )}
           </div>
@@ -412,7 +531,6 @@ function App() {
             </div>
             {canGenerate && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {/* Mode toggle */}
                 <div style={{ display: 'flex', gap: '4px' }}>
                   {(['emboss', 'deboss'] as const).map((m) => (
                     <button
@@ -422,13 +540,9 @@ function App() {
                         flex: 1,
                         padding: '6px',
                         fontSize: '12px',
-                        border:
-                          params.mode === m
-                            ? '2px solid #1976d2'
-                            : '1px solid #ccc',
+                        border: params.mode === m ? '2px solid #1976d2' : '1px solid #ccc',
                         borderRadius: '4px',
-                        backgroundColor:
-                          params.mode === m ? '#e3f2fd' : '#fff',
+                        backgroundColor: params.mode === m ? '#e3f2fd' : '#fff',
                         cursor: 'pointer',
                         fontWeight: params.mode === m ? 600 : 400,
                       }}
@@ -512,9 +626,7 @@ function App() {
                   </div>
                 )}
                 {logoPreviewGeometry && !error && (
-                  <div style={{ fontSize: '11px', color: '#00aa55' }}>
-                    ✓ Logo preview ready
-                  </div>
+                  <div style={{ fontSize: '11px', color: '#00aa55' }}>✓ Logo preview ready</div>
                 )}
               </div>
             )}
@@ -573,11 +685,13 @@ function App() {
 
         <main style={{ flex: 1, position: 'relative' }}>
           <Viewer3D
-            templateUrl={`${TEMPLATE_BASE}/box.3mf`}
-            meta={meta}
+            templateUrl={sourceMode === 'template' ? `${TEMPLATE_BASE}/box.3mf` : undefined}
+            customGeometry={sourceMode === 'custom' ? customGeometry : undefined}
+            meta={sourceMode === 'template' ? meta : null}
             selectedPlane={selectedPlane}
             planeLocked={planeLocked}
             onPlaneSelect={handlePlaneSelect}
+            onFaceDetectError={handleFaceDetectError}
             onMeshLoaded={handleMeshLoaded}
             logoPolygons={isAdjusting ? (logo?.polygons ?? null) : null}
             logoParams={
