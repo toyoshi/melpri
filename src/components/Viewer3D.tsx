@@ -170,7 +170,13 @@ export function Viewer3D({
               color: 0x4a90d9,
               specular: 0x111111,
               shininess: 30,
+              flatShading: true,
             });
+            // Add edge lines
+            const edgesGeom = new THREE.EdgesGeometry(child.geometry, 15);
+            const edgesMat = new THREE.LineBasicMaterial({ color: 0x2a5a9a });
+            const edges = new THREE.LineSegments(edgesGeom, edgesMat);
+            child.add(edges);
           }
         });
         ctx.scene.add(group);
@@ -200,10 +206,18 @@ export function Viewer3D({
       color: 0x4a90d9,
       specular: 0x111111,
       shininess: 30,
+      flatShading: true,
     });
     const mesh = new THREE.Mesh(customGeometry, material);
+
+    // Add edge lines
+    const edgesGeometry = new THREE.EdgesGeometry(customGeometry, 15);
+    const edgesMaterial = new THREE.LineBasicMaterial({ color: 0x2a5a9a });
+    const edges = new THREE.LineSegments(edgesGeometry, edgesMaterial);
+
     const group = new THREE.Group();
     group.add(mesh);
+    group.add(edges);
     ctx.scene.add(group);
     ctx.templateGroup = group;
     onMeshLoaded?.(group);

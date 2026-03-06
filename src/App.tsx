@@ -251,10 +251,10 @@ function App() {
     }
   }, [mod, logo, selectedPlane, params, actualScaleMm]);
 
-  // Debounced boolean preview: compute merged geometry after adjustment stops
+  // Debounced boolean preview: only for deboss (emboss stays as separate meshes)
   useEffect(() => {
-    // Clear merged preview when adjusting or missing deps
-    if (isAdjusting || !mod || !logo || !selectedPlane || !templateGroupRef.current) {
+    // Only merge preview for deboss mode
+    if (params.mode === 'emboss' || isAdjusting || !mod || !logo || !selectedPlane || !templateGroupRef.current) {
       setMergedPreviewGeometry(null);
       return;
     }
@@ -337,7 +337,7 @@ function App() {
     }
   }, [mod, logo, selectedPlane, params, actualScaleMm]);
 
-  // Download: multi-body
+  // Download: multi-body (emboss only; deboss falls back to merged single)
   const handleDownloadMultiColor = useCallback(async () => {
     if (!mod || !logo || !selectedPlane || !templateGroupRef.current) return;
 
@@ -361,29 +361,37 @@ function App() {
       };
       const logoManifold = createLogoManifold(mod, logoMeshParams);
 
-      const finalTemplate =
-        params.mode === 'deboss'
-          ? templateManifold.subtract(logoManifold)
-          : templateManifold;
+      if (params.mode === 'deboss') {
+        // Deboss: single merged result (same as single-color)
+        const result = booleanOp(templateManifold, logoManifold, 'deboss');
+        const mesh = result.getMesh();
+        const blob = await exportThreeMF(
+          new Float32Array(mesh.vertProperties),
+          new Uint32Array(mesh.triVerts),
+          mesh.numProp
+        );
+        downloadBlob(blob, `melpri-deboss-${Date.now()}.3mf`);
+      } else {
+        // Emboss: two separate objects with colors
+        const tMesh = templateManifold.getMesh();
+        const lMesh = logoManifold.getMesh();
 
-      const tMesh = finalTemplate.getMesh();
-      const lMesh = logoManifold.getMesh();
-
-      const blob = await exportThreeMFMultiBody(
-        {
-          vertProperties: new Float32Array(tMesh.vertProperties),
-          triVerts: new Uint32Array(tMesh.triVerts),
-          numProp: tMesh.numProp,
-        },
-        {
-          vertProperties: new Float32Array(lMesh.vertProperties),
-          triVerts: new Uint32Array(lMesh.triVerts),
-          numProp: lMesh.numProp,
-        },
-        '#4A90D9',
-        params.mode === 'emboss' ? '#44BB77' : '#DD7744'
-      );
-      downloadBlob(blob, `melpri-${params.mode}-multicolor-${Date.now()}.3mf`);
+        const blob = await exportThreeMFMultiBody(
+          {
+            vertProperties: new Float32Array(tMesh.vertProperties),
+            triVerts: new Uint32Array(tMesh.triVerts),
+            numProp: tMesh.numProp,
+          },
+          {
+            vertProperties: new Float32Array(lMesh.vertProperties),
+            triVerts: new Uint32Array(lMesh.triVerts),
+            numProp: lMesh.numProp,
+          },
+          '#4A90D9',
+          '#44BB77'
+        );
+        downloadBlob(blob, `melpri-emboss-multicolor-${Date.now()}.3mf`);
+      }
     } catch (err) {
       console.error('Multi-color export failed:', err);
       setError(err instanceof Error ? err.message : 'Export failed');
@@ -648,7 +656,7 @@ function App() {
                 <ParamSlider
                   label={params.mode === 'emboss' ? 'Height' : 'Depth'}
                   value={params.heightMm}
-                  min={0.2}
+                  min={params.mode === 'emboss' ? -5.0 : 0.2}
                   max={5.0}
                   step={0.1}
                   unit="mm"

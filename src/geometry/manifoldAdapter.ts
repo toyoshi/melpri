@@ -142,12 +142,25 @@ export function createLogoManifold(
     );
   }
 
-  // 2. Extrude along Z
-  const extruded = extrudeCrossSection(mod, crossSection, heightMm);
+  // 2. Extrude along Z (use absolute height; direction handled by zOffset)
+  const absHeight = Math.abs(heightMm);
+  const extruded = extrudeCrossSection(mod, crossSection, absHeight);
 
   // 3. Compute z offset for boolean stability
   const zEmbed = plane.z_embed_mm || 0.2;
-  const zOffset = mode === 'emboss' ? -zEmbed : -(heightMm - zEmbed);
+  let zOffset: number;
+  if (mode === 'emboss') {
+    if (heightMm >= 0) {
+      // Normal emboss: logo sits on surface, slightly embedded
+      zOffset = -zEmbed;
+    } else {
+      // Inset emboss: logo top is slightly below surface
+      zOffset = -absHeight - zEmbed;
+    }
+  } else {
+    // Deboss: logo carves into surface
+    zOffset = -(absHeight - zEmbed);
+  }
 
   // 4. Build transform matrix to place on the plane
   const mat = buildPlaneTransform(
