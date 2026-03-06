@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Viewer3D } from './components/Viewer3D';
 import { SvgUploader } from './components/SvgUploader';
 import type { TemplateMeta, PrintPlane } from './types/template';
@@ -131,13 +133,18 @@ function App() {
     []
   );
 
-  // Handle STL file upload
-  const handleStlUpload = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
+  // Handle STL/3MF file upload
+  const handleModelUpload = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
 
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    if (ext !== 'stl' && ext !== '3mf') {
+      setFaceError('Unsupported file format. Please upload .stl or .3mf');
+      return;
+    }
+
     setCustomFileName(file.name);
-    // Reset state for new model
     setSelectedPlane(null);
     setFaceError(null);
     setLogoPreviewGeometry(null);
@@ -145,19 +152,39 @@ function App() {
     const reader = new FileReader();
     reader.onload = (e) => {
       const buffer = e.target?.result as ArrayBuffer;
-      const loader = new STLLoader();
-      const geometry = loader.parse(buffer);
 
-      // Ensure geometry has an index for adjacency detection
-      if (!geometry.index) {
-        geometry.computeBoundingBox();
+      if (ext === '3mf') {
+        const loader = new ThreeMFLoader();
+        const group = loader.parse(buffer);
+        // Merge all meshes in the group into a single BufferGeometry
+        const geometries: THREE.BufferGeometry[] = [];
+        group.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            const geom = child.geometry.clone();
+            geom.applyMatrix4(child.matrixWorld);
+            geometries.push(geom);
+          }
+        });
+        if (geometries.length === 0) {
+          setFaceError('No mesh found in 3MF file');
+          return;
+        }
+        const merged = geometries.length === 1
+          ? geometries[0]
+          : mergeGeometries(geometries);
+        merged.computeVertexNormals();
+        setCustomGeometry(merged);
+        console.log(`3MF loaded: ${file.name}, ${merged.getAttribute('position').count} vertices`);
+      } else {
+        const loader = new STLLoader();
+        const geometry = loader.parse(buffer);
+        if (!geometry.index) {
+          geometry.computeBoundingBox();
+        }
+        geometry.computeVertexNormals();
+        setCustomGeometry(geometry);
+        console.log(`STL loaded: ${file.name}, ${geometry.getAttribute('position').count} vertices`);
       }
-      geometry.computeVertexNormals();
-
-      setCustomGeometry(geometry);
-      console.log(
-        `STL loaded: ${file.name}, ${geometry.getAttribute('position').count} vertices`
-      );
     };
     reader.readAsArrayBuffer(file);
   }, []);
@@ -355,7 +382,7 @@ function App() {
             <div style={{ display: 'flex', gap: '4px' }}>
               {([
                 ['template', 'Template'],
-                ['custom', 'Upload STL'],
+                ['custom', 'Upload 3D'],
               ] as const).map(([mode, label]) => (
                 <button
                   key={mode}
@@ -377,16 +404,16 @@ function App() {
             </div>
           </div>
 
-          {/* Custom STL upload */}
+          {/* Custom model upload */}
           {sourceMode === 'custom' && (
             <div style={{ marginBottom: '16px' }}>
               <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
-                STL File
+                3D Model File
               </div>
               <input
                 type="file"
-                accept=".stl"
-                onChange={handleStlUpload}
+                accept=".stl,.3mf"
+                onChange={handleModelUpload}
                 style={{ fontSize: '12px', width: '100%' }}
               />
               {customFileName && (
@@ -490,14 +517,30 @@ function App() {
                   backgroundColor: '#e8f5e9',
                   borderRadius: '4px',
                   fontSize: '13px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
                 }}
               >
-                ✓ <strong>{selectedPlane.label}</strong>
+                <span>✓ <strong>{selectedPlane.label}</strong></span>
+                <button
+                  onClick={() => setSelectedPlane(null)}
+                  style={{
+                    padding: '2px 8px',
+                    fontSize: '11px',
+                    cursor: 'pointer',
+                    border: '1px solid #999',
+                    borderRadius: '3px',
+                    backgroundColor: '#fff',
+                  }}
+                >
+                  Re-select
+                </button>
               </div>
             ) : (
               <div style={{ fontSize: '12px', color: '#888' }}>
                 {sourceMode === 'custom' && !customGeometry
-                  ? 'Upload an STL file first'
+                  ? 'Upload a 3D model first (.stl / .3mf)'
                   : 'Click a flat face on the 3D model'}
               </div>
             )}
