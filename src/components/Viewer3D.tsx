@@ -34,6 +34,8 @@ interface Viewer3DProps {
   logoPolygons: [number, number][][] | null;
   logoParams: LogoPreviewParams | null;
   logoGeometry: THREE.BufferGeometry | null;
+  /** Boolean-merged geometry (shown after adjustment settles) */
+  mergedGeometry?: THREE.BufferGeometry | null;
 }
 
 export function Viewer3D({
@@ -48,6 +50,7 @@ export function Viewer3D({
   logoPolygons,
   logoParams,
   logoGeometry,
+  mergedGeometry,
 }: Viewer3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<{
@@ -60,6 +63,8 @@ export function Viewer3D({
     selectedHelpers: THREE.Object3D[];
     logoHelpers: THREE.Object3D[];
     logoMesh: THREE.Mesh | null;
+    mergedMesh: THREE.Mesh | null;
+    mergedEdges: THREE.LineSegments | null;
     raycaster: THREE.Raycaster;
     mouse: THREE.Vector2;
   } | null>(null);
@@ -112,6 +117,8 @@ export function Viewer3D({
       selectedHelpers: [],
       logoHelpers: [],
       logoMesh: null,
+      mergedMesh: null,
+      mergedEdges: null,
       raycaster: new THREE.Raycaster(),
       mouse: new THREE.Vector2(),
     };
@@ -307,19 +314,94 @@ export function Viewer3D({
     }
 
     if (logoGeometry && logoParams) {
-      const color = logoParams.mode === 'emboss' ? 0x44bb77 : 0xdd7744;
+      const isDeboss = logoParams.mode === 'deboss';
+      const color = isDeboss ? 0xdd7744 : 0x44bb77;
       const material = new THREE.MeshPhongMaterial({
         color,
         specular: 0x222222,
         shininess: 40,
+        // For deboss: use polygonOffset to render logo in front of template
+        polygonOffset: isDeboss,
+        polygonOffsetFactor: isDeboss ? -1 : 0,
+        polygonOffsetUnits: isDeboss ? -1 : 0,
       });
       const mesh = new THREE.Mesh(logoGeometry, material);
+      if (isDeboss) {
+        mesh.renderOrder = 1;
+      }
       ctx.scene.add(mesh);
       ctx.logoMesh = mesh;
+
+      // For deboss: make template slightly transparent so carved area is visible
+      if (isDeboss && ctx.templateGroup) {
+        ctx.templateGroup.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            (child.material as THREE.MeshPhongMaterial).transparent = true;
+            (child.material as THREE.MeshPhongMaterial).opacity = 0.85;
+          }
+        });
+      }
+    }
+
+    // Restore template opacity when no logo or emboss mode
+    if (ctx.templateGroup && (!logoGeometry || logoParams?.mode === 'emboss')) {
+      ctx.templateGroup.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          (child.material as THREE.MeshPhongMaterial).transparent = false;
+          (child.material as THREE.MeshPhongMaterial).opacity = 1.0;
+        }
+      });
     }
 
     if (ctx.templateGroup) ctx.templateGroup.visible = true;
   }, [logoGeometry, logoParams?.mode]);
+
+  // Show boolean-merged geometry (after adjustment settles)
+  useEffect(() => {
+    const ctx = sceneRef.current;
+    if (!ctx) return;
+
+    // Remove previous merged mesh + edges
+    if (ctx.mergedMesh) {
+      ctx.scene.remove(ctx.mergedMesh);
+      ctx.mergedMesh = null;
+    }
+    if (ctx.mergedEdges) {
+      ctx.scene.remove(ctx.mergedEdges);
+      ctx.mergedEdges = null;
+    }
+
+    if (mergedGeometry) {
+      // Flat shading for clear facets
+      const material = new THREE.MeshPhongMaterial({
+        color: 0x4a90d9,
+        specular: 0x111111,
+        shininess: 30,
+        flatShading: true,
+      });
+      const mesh = new THREE.Mesh(mergedGeometry, material);
+      ctx.scene.add(mesh);
+      ctx.mergedMesh = mesh;
+
+      // Edge lines for sharp edges (threshold 15° = edges between faces > 15° apart)
+      const edgesGeometry = new THREE.EdgesGeometry(mergedGeometry, 15);
+      const edgesMaterial = new THREE.LineBasicMaterial({
+        color: 0x2a5a9a,
+        linewidth: 1,
+      });
+      const edges = new THREE.LineSegments(edgesGeometry, edgesMaterial);
+      ctx.scene.add(edges);
+      ctx.mergedEdges = edges;
+
+      // Hide template and logo — merged replaces both
+      if (ctx.templateGroup) ctx.templateGroup.visible = false;
+      if (ctx.logoMesh) ctx.logoMesh.visible = false;
+    } else {
+      // No merged geometry — show template and logo again
+      if (ctx.templateGroup) ctx.templateGroup.visible = true;
+      if (ctx.logoMesh) ctx.logoMesh.visible = true;
+    }
+  }, [mergedGeometry]);
 
   // Click handler
   const handleClick = useCallback(

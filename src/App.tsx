@@ -59,6 +59,8 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [isAdjusting, setIsAdjusting] = useState(false);
+  const [mergedPreviewGeometry, setMergedPreviewGeometry] =
+    useState<THREE.BufferGeometry | null>(null);
 
   const { manifold: mod, loading: manifoldLoading, error: manifoldError } = useManifold();
   const templateGroupRef = useRef<THREE.Group | null>(null);
@@ -148,6 +150,7 @@ function App() {
     setSelectedPlane(null);
     setFaceError(null);
     setLogoPreviewGeometry(null);
+    setMergedPreviewGeometry(null);
 
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -197,6 +200,7 @@ function App() {
     setFaceError(null);
     setLogo(null);
     setLogoPreviewGeometry(null);
+    setMergedPreviewGeometry(null);
     setCustomGeometry(null);
     setCustomFileName('');
     setError(null);
@@ -214,6 +218,7 @@ function App() {
   useEffect(() => {
     if (!mod || !logo || !selectedPlane) {
       setLogoPreviewGeometry(null);
+    setMergedPreviewGeometry(null);
       setError(null);
       return;
     }
@@ -242,8 +247,53 @@ function App() {
       console.error('Logo preview failed:', err);
       setError(err instanceof Error ? err.message : 'Logo preview failed');
       setLogoPreviewGeometry(null);
+    setMergedPreviewGeometry(null);
     }
   }, [mod, logo, selectedPlane, params, actualScaleMm]);
+
+  // Debounced boolean preview: compute merged geometry after adjustment stops
+  useEffect(() => {
+    // Clear merged preview when adjusting or missing deps
+    if (isAdjusting || !mod || !logo || !selectedPlane || !templateGroupRef.current) {
+      setMergedPreviewGeometry(null);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      try {
+        templateGroupRef.current!.updateMatrixWorld(true);
+        const { positions, indices } = extractMeshData(templateGroupRef.current!);
+        const templateManifold = bufferGeometryToManifold(mod, positions, indices);
+
+        const logoMeshParams: LogoMeshParams = {
+          polygons: logo.polygons,
+          plane: selectedPlane,
+          heightMm: params.heightMm,
+          scaleMm: actualScaleMm,
+          rotationDeg: params.rotationDeg,
+          offsetX: params.offsetX,
+          offsetY: params.offsetY,
+          mode: params.mode,
+        };
+        const logoManifold = createLogoManifold(mod, logoMeshParams);
+        const result = booleanOp(templateManifold, logoManifold, params.mode);
+
+        const mesh = result.getMesh();
+        const geometry = manifoldMeshToGeometry(
+          mesh.vertProperties,
+          mesh.triVerts,
+          mesh.numProp
+        );
+        setMergedPreviewGeometry(geometry);
+      } catch (err) {
+        console.error('Boolean preview failed:', err);
+        // Keep showing separate meshes on failure
+        setMergedPreviewGeometry(null);
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [isAdjusting, mod, logo, selectedPlane, params, actualScaleMm]);
 
   const canGenerate = !!selectedPlane && !!logo && !!mod;
 
@@ -749,6 +799,7 @@ function App() {
                 : null
             }
             logoGeometry={logoPreviewGeometry}
+            mergedGeometry={mergedPreviewGeometry}
           />
         </main>
       </div>
