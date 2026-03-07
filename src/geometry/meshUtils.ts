@@ -52,9 +52,9 @@ export function extractMeshData(group: THREE.Group): {
   }
 
   // Merge vertices to remove duplicates (critical for watertight mesh)
-  // Use tolerance 1e-4 (default), but for 3MF data from ThreeMFLoader
-  // we may need a slightly higher tolerance to handle floating-point mismatches
-  merged = mergeVertices(merged, 1e-4);
+  // STL files store each triangle independently with separate vertex copies,
+  // so a higher tolerance (1e-2 = 0.01mm) is needed to reliably merge them
+  merged = mergeVertices(merged, 1e-2);
   merged.computeVertexNormals();
 
   console.log(`Mesh extracted: ${merged.attributes.position.count} verts, ${merged.index ? merged.index.count / 3 : '?'} tris`);

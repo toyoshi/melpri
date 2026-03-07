@@ -104,6 +104,10 @@ function App() {
     : 40;
   const offsetRange = Math.max(faceWidth, faceHeight) / 2;
 
+  // Final offset = user slider + face centering (used everywhere consistently)
+  const adjustedOffsetX = params.offsetX + faceCenterX;
+  const adjustedOffsetY = params.offsetY + faceCenterY;
+
   // Auto-load default STL model on startup
   useEffect(() => {
     fetch(DEFAULT_MODEL_URL)
@@ -279,8 +283,8 @@ function App() {
         heightMm: params.heightMm,
         scaleMm: actualScaleMm,
         rotationDeg: params.rotationDeg,
-        offsetX: params.offsetX + faceCenterX,
-        offsetY: params.offsetY + faceCenterY,
+        offsetX: adjustedOffsetX,
+        offsetY: adjustedOffsetY,
         mode: params.mode,
       };
       const logoManifold = createLogoManifold(mod, logoMeshParams);
@@ -319,8 +323,8 @@ function App() {
           heightMm: params.heightMm,
           scaleMm: actualScaleMm,
           rotationDeg: params.rotationDeg,
-          offsetX: params.offsetX,
-          offsetY: params.offsetY,
+          offsetX: adjustedOffsetX,
+          offsetY: adjustedOffsetY,
           mode: params.mode,
         };
         const logoManifold = createLogoManifold(mod, logoMeshParams);
@@ -362,8 +366,8 @@ function App() {
         heightMm: params.heightMm,
         scaleMm: actualScaleMm,
         rotationDeg: params.rotationDeg,
-        offsetX: params.offsetX + faceCenterX,
-        offsetY: params.offsetY + faceCenterY,
+        offsetX: adjustedOffsetX,
+        offsetY: adjustedOffsetY,
         mode: params.mode,
       };
       const logoManifold = createLogoManifold(mod, logoMeshParams);
@@ -402,8 +406,8 @@ function App() {
         heightMm: params.heightMm,
         scaleMm: actualScaleMm,
         rotationDeg: params.rotationDeg,
-        offsetX: params.offsetX + faceCenterX,
-        offsetY: params.offsetY + faceCenterY,
+        offsetX: adjustedOffsetX,
+        offsetY: adjustedOffsetY,
         mode: params.mode,
       };
       const logoManifold = createLogoManifold(mod, logoMeshParams);
@@ -825,8 +829,8 @@ function App() {
                 ? {
                     scaleMm: actualScaleMm,
                     rotationDeg: params.rotationDeg,
-                    offsetX: params.offsetX,
-                    offsetY: params.offsetY,
+                    offsetX: adjustedOffsetX,
+                    offsetY: adjustedOffsetY,
                     mode: params.mode,
                   }
                 : null

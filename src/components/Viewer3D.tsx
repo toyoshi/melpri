@@ -63,7 +63,6 @@ export function Viewer3D({
     logoHelpers: THREE.Object3D[];
     logoMesh: THREE.Mesh | null;
     mergedMesh: THREE.Mesh | null;
-    mergedEdges: THREE.LineSegments | null;
     raycaster: THREE.Raycaster;
     mouse: THREE.Vector2;
   } | null>(null);
@@ -117,7 +116,6 @@ export function Viewer3D({
       logoHelpers: [],
       logoMesh: null,
       mergedMesh: null,
-      mergedEdges: null,
       raycaster: new THREE.Raycaster(),
       mouse: new THREE.Vector2(),
     };
@@ -170,15 +168,7 @@ export function Viewer3D({
               specular: 0x666666,
               shininess: 80,
               flatShading: true,
-              polygonOffset: true,
-              polygonOffsetFactor: 1,
-              polygonOffsetUnits: 1,
             });
-            // Add subtle edge lines
-            const edgesGeom = new THREE.EdgesGeometry(child.geometry, 20);
-            const edgesMat = new THREE.LineBasicMaterial({ color: 0xcccccc });
-            const edges = new THREE.LineSegments(edgesGeom, edgesMat);
-            child.add(edges);
           }
         });
         ctx.scene.add(group);
@@ -209,17 +199,8 @@ export function Viewer3D({
       specular: 0x666666,
       shininess: 80,
       flatShading: true,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
     });
     const mesh = new THREE.Mesh(customGeometry, material);
-
-    // Add subtle edge lines as child of mesh (stays in sync)
-    const edgesGeometry = new THREE.EdgesGeometry(customGeometry, 20);
-    const edgesMaterial = new THREE.LineBasicMaterial({ color: 0xcccccc });
-    const edges = new THREE.LineSegments(edgesGeometry, edgesMaterial);
-    mesh.add(edges);
 
     const group = new THREE.Group();
     group.add(mesh);
@@ -380,39 +361,22 @@ export function Viewer3D({
     const ctx = sceneRef.current;
     if (!ctx) return;
 
-    // Remove previous merged mesh + edges
+    // Remove previous merged mesh
     if (ctx.mergedMesh) {
       ctx.scene.remove(ctx.mergedMesh);
       ctx.mergedMesh = null;
     }
-    if (ctx.mergedEdges) {
-      ctx.scene.remove(ctx.mergedEdges);
-      ctx.mergedEdges = null;
-    }
 
     if (mergedGeometry) {
-      // Flat shading for clear facets
       const material = new THREE.MeshPhongMaterial({
         color: 0xf0f0f0,
         specular: 0x666666,
         shininess: 80,
         flatShading: true,
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-        polygonOffsetUnits: 1,
       });
       const mesh = new THREE.Mesh(mergedGeometry, material);
       ctx.scene.add(mesh);
       ctx.mergedMesh = mesh;
-
-      // Subtle edge lines matching template style
-      const edgesGeometry = new THREE.EdgesGeometry(mergedGeometry, 20);
-      const edgesMaterial = new THREE.LineBasicMaterial({
-        color: 0xcccccc,
-      });
-      const edges = new THREE.LineSegments(edgesGeometry, edgesMaterial);
-      ctx.scene.add(edges);
-      ctx.mergedEdges = edges;
 
       // Hide template and logo — merged replaces both
       if (ctx.templateGroup) ctx.templateGroup.visible = false;

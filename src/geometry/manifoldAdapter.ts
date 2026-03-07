@@ -238,57 +238,46 @@ export function bufferGeometryToManifold(
     console.log(`Mesh cleanup: removed ${removedTris} degenerate triangles (${indices.length / 3} → ${cleanedIndices.length / 3})`);
   }
 
-  // Try ofMesh with cleaned data
+  // Try ofMesh with cleaned data + auto-merge repair
   try {
     const mesh = new mod.Mesh({
       numProp: 3,
       vertProperties: new Float32Array(positions),
       triVerts: cleanedIndices,
     });
+    // Auto-repair: merge vertices along open edges to create a manifold
+    const merged = mesh.merge();
+    if (merged) {
+      console.log('Mesh.merge() repaired open edges');
+    }
     const manifold = mod.Manifold.ofMesh(mesh);
     console.log(`ofMesh succeeded: ${cleanedIndices.length / 3} triangles, ${positions.length / 3} vertices`);
     return manifold;
   } catch (e1) {
     const msg1 = e1 instanceof Error ? e1.message : String(e1);
-    console.warn('ofMesh with cleaned mesh failed:', msg1);
+    console.warn('ofMesh with cleaned+merged mesh failed:', msg1);
   }
 
-  // Try with original (uncleaned) data as fallback
+  // Try with original (uncleaned) data + merge repair
   try {
     const mesh = new mod.Mesh({
       numProp: 3,
       vertProperties: new Float32Array(positions),
       triVerts: new Uint32Array(indices),
     });
+    mesh.merge();
     const manifold = mod.Manifold.ofMesh(mesh);
-    console.log(`ofMesh (original) succeeded: ${indices.length / 3} triangles`);
+    console.log(`ofMesh (original+merged) succeeded: ${indices.length / 3} triangles`);
     return manifold;
   } catch (e2) {
     const msg2 = e2 instanceof Error ? e2.message : String(e2);
-    console.warn('ofMesh with original mesh also failed:', msg2);
+    console.warn('ofMesh with original+merged mesh also failed:', msg2);
   }
 
-  // Final fallback: compute bounding box and create a Manifold.cube()
-  console.warn('Using bounding-box fallback for template mesh');
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  const vertCount = positions.length / 3;
-  for (let i = 0; i < vertCount; i++) {
-    const x = positions[i * 3];
-    const y = positions[i * 3 + 1];
-    const z = positions[i * 3 + 2];
-    if (!isFinite(x) || !isFinite(y) || !isFinite(z)) continue;
-    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-    minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
-  }
-
-  const sx = maxX - minX;
-  const sy = maxY - minY;
-  const sz = maxZ - minZ;
-  console.log(`Bounding box: [${minX.toFixed(2)},${minY.toFixed(2)},${minZ.toFixed(2)}] → [${maxX.toFixed(2)},${maxY.toFixed(2)},${maxZ.toFixed(2)}] size=[${sx.toFixed(2)},${sy.toFixed(2)},${sz.toFixed(2)}]`);
-
-  return mod.Manifold.cube([sx, sy, sz]).translate([minX, minY, minZ]);
+  // No bounding-box fallback — throw so callers can handle gracefully
+  throw new Error(
+    'STL mesh is not manifold (non-watertight). Boolean operations require a watertight mesh.'
+  );
 }
 
 /**
