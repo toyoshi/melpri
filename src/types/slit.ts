@@ -11,7 +11,7 @@ export interface SlitParams {
 export const SLIT_DEFAULTS: SlitParams = {
   depth: 1.0,
   width: 0.6,
-  spacing: 30.0,
+  spacing: 25.0,
   margin: 0.0,
   direction: 'grid',
 };

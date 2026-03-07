@@ -14,6 +14,9 @@ import { computeSlitPreviewLines, createSlitManifold } from '../geometry/slitGen
 import { bufferGeometryToManifold } from '../geometry/manifoldAdapter';
 import { extractMeshData, manifoldMeshToGeometry } from '../geometry/meshUtils';
 import { exportThreeMF, downloadBlob } from '../lib/exportThreeMF';
+import { autoDetectLargestFace } from '../geometry/faceDetector';
+
+const DEFAULT_MODEL_URL = '/default-model.stl';
 
 const directionOptions: { value: SlitDirection; label: string }[] = [
   { value: 'x', label: 'X only' },
@@ -37,6 +40,57 @@ export function SlitGeneratorPage() {
 
   const handleMeshLoaded = useCallback((group: THREE.Group) => {
     templateGroupRef.current = group;
+  }, []);
+
+  // Auto-load default STL model on startup
+  useEffect(() => {
+    fetch(DEFAULT_MODEL_URL)
+      .then((res) => res.arrayBuffer())
+      .then((buffer) => {
+        const loader = new STLLoader();
+        const geometry = loader.parse(buffer);
+        geometry.rotateX(-Math.PI / 2);
+        if (!geometry.index) {
+          geometry.computeBoundingBox();
+        }
+        geometry.computeVertexNormals();
+        setCustomGeometry(geometry);
+        setCustomFileName('default-model.stl');
+      })
+      .catch((err) => console.error('Failed to load default model:', err));
+  }, []);
+
+  // Auto-detect largest face when geometry changes
+  useEffect(() => {
+    if (!customGeometry || selectedPlane) return;
+    const result = autoDetectLargestFace(customGeometry);
+    if (result) {
+      console.log(`[Slit] Auto-detected face: ${result.area.toFixed(0)}mm²`);
+      setSelectedPlane(result.plane);
+    }
+  }, [customGeometry]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Reset to default model
+  const handleResetToDefault = useCallback(() => {
+    setSelectedPlane(null);
+    setFaceError(null);
+    setPreviewLines(null);
+    setResultGeometry(null);
+    setError(null);
+    fetch(DEFAULT_MODEL_URL)
+      .then((res) => res.arrayBuffer())
+      .then((buffer) => {
+        const loader = new STLLoader();
+        const geometry = loader.parse(buffer);
+        geometry.rotateX(-Math.PI / 2);
+        if (!geometry.index) {
+          geometry.computeBoundingBox();
+        }
+        geometry.computeVertexNormals();
+        setCustomGeometry(geometry);
+        setCustomFileName('default-model.stl');
+      })
+      .catch((err) => console.error('Failed to load default model:', err));
   }, []);
 
   const handlePlaneSelect = useCallback((plane: PrintPlane | null) => {
@@ -212,9 +266,25 @@ export function SlitGeneratorPage() {
                 backgroundColor: '#e8f5e9',
                 borderRadius: '4px',
                 fontSize: '12px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
               }}
             >
-              {customFileName}
+              <span>{customFileName}</span>
+              <button
+                onClick={handleResetToDefault}
+                style={{
+                  padding: '2px 8px',
+                  fontSize: '11px',
+                  cursor: 'pointer',
+                  border: '1px solid #999',
+                  borderRadius: '3px',
+                  backgroundColor: '#fff',
+                }}
+              >
+                Reset
+              </button>
             </div>
           )}
         </div>
