@@ -323,10 +323,16 @@ export function detectFaceRegion(
   return { plane, area: totalArea };
 }
 
+interface FaceCandidate {
+  region: number[];
+  area: number;
+  normal: THREE.Vector3;
+}
+
 /**
- * Automatically detect the largest flat face on a geometry.
- * Iterates through all triangles, flood-fills coplanar regions,
- * and returns the PrintPlane of the largest region.
+ * Automatically detect the best face for logo placement on a geometry.
+ * Prefers vertical side faces (visible from camera) over top/bottom faces.
+ * Among same-priority faces, picks the largest.
  */
 export function autoDetectLargestFace(
   geometry: THREE.BufferGeometry,
@@ -346,10 +352,9 @@ export function autoDetectLargestFace(
     ? buildAdjacency(index, triCount)
     : buildAdjacencyNonIndexed(position, triCount);
 
-  const claimed = new Set<number>(); // triangles already assigned to a region
-  let bestRegion: number[] | null = null;
-  let bestArea = 0;
-  let bestSeedNormal: THREE.Vector3 | null = null;
+  // Collect all face regions
+  const candidates: FaceCandidate[] = [];
+  const claimed = new Set<number>();
 
   for (let seedIdx = 0; seedIdx < triCount; seedIdx++) {
     if (claimed.has(seedIdx)) continue;
@@ -360,7 +365,6 @@ export function autoDetectLargestFace(
       continue;
     }
 
-    // Flood-fill from this seed
     const region: number[] = [];
     const localVisited = new Set<number>([seedIdx]);
     const queue: number[] = [seedIdx];
@@ -383,34 +387,93 @@ export function autoDetectLargestFace(
       }
     }
 
-    // Compute area of this region
     let totalArea = 0;
     for (const triIdx of region) {
       const [a, b, c] = getTriangleVertices(position, index, triIdx);
       totalArea += triangleArea(a, b, c);
     }
 
-    if (totalArea > bestArea && totalArea >= opts.minAreaMm2) {
-      bestArea = totalArea;
-      bestRegion = region;
-      bestSeedNormal = seedNormal;
+    if (totalArea >= opts.minAreaMm2) {
+      candidates.push({ region, area: totalArea, normal: seedNormal.normalize() });
     }
   }
 
-  if (!bestRegion || !bestSeedNormal) return null;
+  if (candidates.length === 0) return null;
 
-  // Build PrintPlane from the best region (same logic as detectFaceRegion)
+  // Compute bounding box to identify exterior faces
+  const bbox = new THREE.Box3();
+  const vertCount = position.count;
+  const tmpV = new THREE.Vector3();
+  for (let i = 0; i < vertCount; i++) {
+    tmpV.fromBufferAttribute(position, i);
+    bbox.expandByPoint(tmpV);
+  }
+  const bboxSize = bbox.getSize(new THREE.Vector3());
+
+  // For each candidate, compute centroid along its normal direction
+  // Exterior faces will be near the bounding box edges
+  const scored = candidates.map((c) => {
+    // Compute centroid of this face region
+    const centroid = new THREE.Vector3();
+    let vertexCount = 0;
+    for (const triIdx of c.region) {
+      const [a, b, cv] = getTriangleVertices(position, index, triIdx);
+      centroid.add(a).add(b).add(cv);
+      vertexCount += 3;
+    }
+    centroid.divideScalar(vertexCount);
+
+    const absY = Math.abs(c.normal.y);
+    const isSide = absY < 0.5;
+    // Base: side faces get 1000x bonus over top/bottom
+    let score = isSide ? c.area * 1000 : c.area;
+    // Among side faces, prefer those facing camera (+Z direction)
+    if (isSide && c.normal.z > 0.3) {
+      score *= 10;
+    }
+
+    // Prefer exterior faces: the face should be near the bounding box edge
+    // in the direction of its normal (exterior faces face outward from the bbox surface)
+    const n = c.normal;
+    // Support function: maximum projection of any bbox point onto normal direction
+    const bboxSupport =
+      (n.x >= 0 ? bbox.max.x : bbox.min.x) * n.x +
+      (n.y >= 0 ? bbox.max.y : bbox.min.y) * n.y +
+      (n.z >= 0 ? bbox.max.z : bbox.min.z) * n.z;
+    const bboxAntiSupport =
+      (n.x >= 0 ? bbox.min.x : bbox.max.x) * n.x +
+      (n.y >= 0 ? bbox.min.y : bbox.max.y) * n.y +
+      (n.z >= 0 ? bbox.min.z : bbox.max.z) * n.z;
+    const projectedPos = centroid.dot(n);
+    const bboxRange = bboxSupport - bboxAntiSupport;
+    if (bboxRange > 0.1) {
+      // How close to the exterior? 1.0 = at the bbox surface, 0.0 = at the opposite side
+      const exteriorness = (projectedPos - bboxAntiSupport) / bboxRange;
+      if (exteriorness > 0.85) {
+        score *= 5; // Strong preference for exterior faces
+      } else if (exteriorness < 0.5) {
+        score *= 0.1; // Penalize internal faces
+      }
+    }
+
+    return { ...c, score, centroid };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const best = scored[0];
+
+  // Build PrintPlane from the best region
   const regionVertices: THREE.Vector3[] = [];
-  for (const triIdx of bestRegion) {
+  for (const triIdx of best.region) {
     const [a, b, c] = getTriangleVertices(position, index, triIdx);
     regionVertices.push(a, b, c);
   }
 
   const centroid = new THREE.Vector3();
-  for (const v of regionVertices) centroid.add(v);
+  for (const vert of regionVertices) centroid.add(vert);
   centroid.divideScalar(regionVertices.length);
 
-  const normal = bestSeedNormal.clone().normalize();
+  const normal = best.normal.clone().normalize();
   let u: THREE.Vector3;
   if (Math.abs(normal.y) < 0.9) {
     u = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), normal).normalize();
@@ -433,7 +496,7 @@ export function autoDetectLargestFace(
 
   const plane: PrintPlane = {
     id: `auto-face`,
-    label: `Auto-detected face (${bestArea.toFixed(0)}mm²)`,
+    label: `Auto-detected face (${best.area.toFixed(0)}mm²)`,
     origin: [origin.x, origin.y, origin.z],
     u_axis: [u.x, u.y, u.z],
     v_axis: [v.x, v.y, v.z],
@@ -448,7 +511,7 @@ export function autoDetectLargestFace(
     z_embed_mm: 0.2,
   };
 
-  return { plane, area: bestArea };
+  return { plane, area: best.area };
 }
 
 /**

@@ -76,7 +76,7 @@ export function Viewer3D({
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xf0f0f0);
+    scene.background = new THREE.Color(0xf5f5f5);
 
     const camera = new THREE.PerspectiveCamera(
       45,
@@ -166,14 +166,17 @@ export function Viewer3D({
         group.traverse((child) => {
           if (child instanceof THREE.Mesh) {
             child.material = new THREE.MeshPhongMaterial({
-              color: 0x4a90d9,
-              specular: 0x111111,
-              shininess: 30,
+              color: 0xf0f0f0,
+              specular: 0x666666,
+              shininess: 80,
               flatShading: true,
+              polygonOffset: true,
+              polygonOffsetFactor: 1,
+              polygonOffsetUnits: 1,
             });
-            // Add edge lines
-            const edgesGeom = new THREE.EdgesGeometry(child.geometry, 15);
-            const edgesMat = new THREE.LineBasicMaterial({ color: 0x2a5a9a });
+            // Add subtle edge lines
+            const edgesGeom = new THREE.EdgesGeometry(child.geometry, 20);
+            const edgesMat = new THREE.LineBasicMaterial({ color: 0xcccccc });
             const edges = new THREE.LineSegments(edgesGeom, edgesMat);
             child.add(edges);
           }
@@ -202,21 +205,24 @@ export function Viewer3D({
     }
 
     const material = new THREE.MeshPhongMaterial({
-      color: 0x4a90d9,
-      specular: 0x111111,
-      shininess: 30,
+      color: 0xf0f0f0,
+      specular: 0x666666,
+      shininess: 80,
       flatShading: true,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
     });
     const mesh = new THREE.Mesh(customGeometry, material);
 
-    // Add edge lines
-    const edgesGeometry = new THREE.EdgesGeometry(customGeometry, 15);
-    const edgesMaterial = new THREE.LineBasicMaterial({ color: 0x2a5a9a });
+    // Add subtle edge lines as child of mesh (stays in sync)
+    const edgesGeometry = new THREE.EdgesGeometry(customGeometry, 20);
+    const edgesMaterial = new THREE.LineBasicMaterial({ color: 0xcccccc });
     const edges = new THREE.LineSegments(edgesGeometry, edgesMaterial);
+    mesh.add(edges);
 
     const group = new THREE.Group();
     group.add(mesh);
-    group.add(edges);
     ctx.scene.add(group);
     ctx.templateGroup = group;
     onMeshLoaded?.(group);
@@ -328,7 +334,7 @@ export function Viewer3D({
 
     if (logoGeometry && logoParams) {
       const isDeboss = logoParams.mode === 'deboss';
-      const color = isDeboss ? 0xdd7744 : 0x44bb77;
+      const color = isDeboss ? 0xff6600 : 0xff6600; // Vivid orange for both modes
       const material = new THREE.MeshPhongMaterial({
         color,
         specular: 0x222222,
@@ -387,20 +393,22 @@ export function Viewer3D({
     if (mergedGeometry) {
       // Flat shading for clear facets
       const material = new THREE.MeshPhongMaterial({
-        color: 0x4a90d9,
-        specular: 0x111111,
-        shininess: 30,
+        color: 0xf0f0f0,
+        specular: 0x666666,
+        shininess: 80,
         flatShading: true,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
       });
       const mesh = new THREE.Mesh(mergedGeometry, material);
       ctx.scene.add(mesh);
       ctx.mergedMesh = mesh;
 
-      // Edge lines for sharp edges (threshold 15° = edges between faces > 15° apart)
-      const edgesGeometry = new THREE.EdgesGeometry(mergedGeometry, 15);
+      // Subtle edge lines matching template style
+      const edgesGeometry = new THREE.EdgesGeometry(mergedGeometry, 20);
       const edgesMaterial = new THREE.LineBasicMaterial({
-        color: 0x2a5a9a,
-        linewidth: 1,
+        color: 0xcccccc,
       });
       const edges = new THREE.LineSegments(edgesGeometry, edgesMaterial);
       ctx.scene.add(edges);

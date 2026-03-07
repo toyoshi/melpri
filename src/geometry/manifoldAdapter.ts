@@ -143,7 +143,8 @@ export function createLogoManifold(
   }
 
   // 2. Extrude along Z (use absolute height; direction handled by zOffset)
-  const absHeight = Math.abs(heightMm);
+  // Ensure minimum extrusion height so the logo remains visible at height≈0
+  const absHeight = Math.max(Math.abs(heightMm), 0.05);
   const extruded = extrudeCrossSection(mod, crossSection, absHeight);
 
   // 3. Compute z offset for boolean stability

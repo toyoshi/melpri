@@ -86,6 +86,24 @@ function App() {
 
   const actualScaleMm = autoScale * params.scalePercent / 100;
 
+  // Center offset: plane origin is at min corner, logo center is at (0,0)
+  // So we need to shift by half the face bounds to center the logo
+  const faceCenterX = selectedPlane
+    ? (selectedPlane.bounds.max[0] + selectedPlane.bounds.min[0]) / 2
+    : 0;
+  const faceCenterY = selectedPlane
+    ? (selectedPlane.bounds.max[1] + selectedPlane.bounds.min[1]) / 2
+    : 0;
+
+  // Dynamic offset range based on face size
+  const faceWidth = selectedPlane
+    ? selectedPlane.bounds.max[0] - selectedPlane.bounds.min[0]
+    : 40;
+  const faceHeight = selectedPlane
+    ? selectedPlane.bounds.max[1] - selectedPlane.bounds.min[1]
+    : 40;
+  const offsetRange = Math.max(faceWidth, faceHeight) / 2;
+
   // Auto-load default STL model on startup
   useEffect(() => {
     fetch(DEFAULT_MODEL_URL)
@@ -261,8 +279,8 @@ function App() {
         heightMm: params.heightMm,
         scaleMm: actualScaleMm,
         rotationDeg: params.rotationDeg,
-        offsetX: params.offsetX,
-        offsetY: params.offsetY,
+        offsetX: params.offsetX + faceCenterX,
+        offsetY: params.offsetY + faceCenterY,
         mode: params.mode,
       };
       const logoManifold = createLogoManifold(mod, logoMeshParams);
@@ -344,8 +362,8 @@ function App() {
         heightMm: params.heightMm,
         scaleMm: actualScaleMm,
         rotationDeg: params.rotationDeg,
-        offsetX: params.offsetX,
-        offsetY: params.offsetY,
+        offsetX: params.offsetX + faceCenterX,
+        offsetY: params.offsetY + faceCenterY,
         mode: params.mode,
       };
       const logoManifold = createLogoManifold(mod, logoMeshParams);
@@ -384,8 +402,8 @@ function App() {
         heightMm: params.heightMm,
         scaleMm: actualScaleMm,
         rotationDeg: params.rotationDeg,
-        offsetX: params.offsetX,
-        offsetY: params.offsetY,
+        offsetX: params.offsetX + faceCenterX,
+        offsetY: params.offsetY + faceCenterY,
         mode: params.mode,
       };
       const logoManifold = createLogoManifold(mod, logoMeshParams);
@@ -664,8 +682,8 @@ function App() {
                 <ParamSlider
                   label={params.mode === 'emboss' ? 'Height' : 'Depth'}
                   value={params.heightMm}
-                  min={params.mode === 'emboss' ? -5.0 : 0.2}
-                  max={5.0}
+                  min={params.mode === 'emboss' ? -10.0 : 0.2}
+                  max={20.0}
                   step={0.1}
                   unit="mm"
                   onChange={(v) => setParams((p) => ({ ...p, heightMm: v }))}
@@ -700,8 +718,8 @@ function App() {
                 <ParamSlider
                   label="X offset"
                   value={params.offsetX}
-                  min={-20}
-                  max={20}
+                  min={-offsetRange}
+                  max={offsetRange}
                   step={0.5}
                   unit="mm"
                   onChange={(v) => setParams((p) => ({ ...p, offsetX: v }))}
@@ -712,8 +730,8 @@ function App() {
                 <ParamSlider
                   label="Y offset"
                   value={params.offsetY}
-                  min={-20}
-                  max={20}
+                  min={-offsetRange}
+                  max={offsetRange}
                   step={0.5}
                   unit="mm"
                   onChange={(v) => setParams((p) => ({ ...p, offsetY: v }))}
