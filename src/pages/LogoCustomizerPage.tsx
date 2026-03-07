@@ -24,6 +24,7 @@ import {
   exportThreeMFMultiBody,
   downloadBlob,
 } from '../lib/exportThreeMF';
+import { autoDetectLargestFace } from '../geometry/faceDetector';
 
 const DEFAULT_MODEL_URL = '/default-model.stl';
 const DEFAULT_SVG_URL = '/default-logo.svg';
@@ -86,6 +87,27 @@ export function LogoCustomizerPage() {
 
   const actualScaleMm = autoScale * params.scalePercent / 100;
 
+  // Center offset: plane origin is at min corner, logo center is at (0,0)
+  const faceCenterX = selectedPlane
+    ? (selectedPlane.bounds.max[0] + selectedPlane.bounds.min[0]) / 2
+    : 0;
+  const faceCenterY = selectedPlane
+    ? (selectedPlane.bounds.max[1] + selectedPlane.bounds.min[1]) / 2
+    : 0;
+
+  // Dynamic offset range based on face size
+  const faceWidth = selectedPlane
+    ? selectedPlane.bounds.max[0] - selectedPlane.bounds.min[0]
+    : 40;
+  const faceHeight = selectedPlane
+    ? selectedPlane.bounds.max[1] - selectedPlane.bounds.min[1]
+    : 40;
+  const offsetRange = Math.max(faceWidth, faceHeight) / 2;
+
+  // Final offset = user slider + face centering (used everywhere consistently)
+  const adjustedOffsetX = params.offsetX + faceCenterX;
+  const adjustedOffsetY = params.offsetY + faceCenterY;
+
   // Auto-load default STL model on startup
   useEffect(() => {
     fetch(DEFAULT_MODEL_URL)
@@ -93,6 +115,8 @@ export function LogoCustomizerPage() {
       .then((buffer) => {
         const loader = new STLLoader();
         const geometry = loader.parse(buffer);
+        // Rotate from Z-up (3D print convention) to Y-up (Three.js convention)
+        geometry.rotateX(-Math.PI / 2);
         if (!geometry.index) {
           geometry.computeBoundingBox();
         }
@@ -118,6 +142,16 @@ export function LogoCustomizerPage() {
       })
       .catch((err) => console.error('Failed to load default SVG:', err));
   }, []);
+
+  // Auto-detect largest face when geometry changes and no face is selected
+  useEffect(() => {
+    if (!customGeometry || selectedPlane) return;
+    const result = autoDetectLargestFace(customGeometry);
+    if (result) {
+      console.log(`Auto-detected face: ${result.area.toFixed(0)}mm²`);
+      setSelectedPlane(result.plane);
+    }
+  }, [customGeometry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleMeshLoaded = useCallback((group: THREE.Group) => {
     templateGroupRef.current = group;
@@ -199,6 +233,7 @@ export function LogoCustomizerPage() {
       } else {
         const loader = new STLLoader();
         const geometry = loader.parse(buffer);
+        geometry.rotateX(-Math.PI / 2);
         if (!geometry.index) {
           geometry.computeBoundingBox();
         }
@@ -221,6 +256,7 @@ export function LogoCustomizerPage() {
       .then((buffer) => {
         const loader = new STLLoader();
         const geometry = loader.parse(buffer);
+        geometry.rotateX(-Math.PI / 2);
         if (!geometry.index) {
           geometry.computeBoundingBox();
         }
@@ -247,8 +283,8 @@ export function LogoCustomizerPage() {
         heightMm: params.heightMm,
         scaleMm: actualScaleMm,
         rotationDeg: params.rotationDeg,
-        offsetX: params.offsetX,
-        offsetY: params.offsetY,
+        offsetX: adjustedOffsetX,
+        offsetY: adjustedOffsetY,
         mode: params.mode,
       };
       const logoManifold = createLogoManifold(mod, logoMeshParams);
@@ -287,8 +323,8 @@ export function LogoCustomizerPage() {
           heightMm: params.heightMm,
           scaleMm: actualScaleMm,
           rotationDeg: params.rotationDeg,
-          offsetX: params.offsetX,
-          offsetY: params.offsetY,
+          offsetX: adjustedOffsetX,
+          offsetY: adjustedOffsetY,
           mode: params.mode,
         };
         const logoManifold = createLogoManifold(mod, logoMeshParams);
@@ -330,8 +366,8 @@ export function LogoCustomizerPage() {
         heightMm: params.heightMm,
         scaleMm: actualScaleMm,
         rotationDeg: params.rotationDeg,
-        offsetX: params.offsetX,
-        offsetY: params.offsetY,
+        offsetX: adjustedOffsetX,
+        offsetY: adjustedOffsetY,
         mode: params.mode,
       };
       const logoManifold = createLogoManifold(mod, logoMeshParams);
@@ -370,8 +406,8 @@ export function LogoCustomizerPage() {
         heightMm: params.heightMm,
         scaleMm: actualScaleMm,
         rotationDeg: params.rotationDeg,
-        offsetX: params.offsetX,
-        offsetY: params.offsetY,
+        offsetX: adjustedOffsetX,
+        offsetY: adjustedOffsetY,
         mode: params.mode,
       };
       const logoManifold = createLogoManifold(mod, logoMeshParams);
@@ -424,6 +460,22 @@ export function LogoCustomizerPage() {
           overflowY: 'auto',
         }}
       >
+        {/* Tool description */}
+        <div
+          style={{
+            marginBottom: '16px',
+            padding: '10px',
+            backgroundColor: '#e3f2fd',
+            borderRadius: '6px',
+            fontSize: '12px',
+            lineHeight: '1.5',
+            color: '#333',
+          }}
+        >
+          Emboss or deboss SVG logos onto 3D models for branded products and novelty items.
+          Upload a 3D model and an SVG logo, adjust size and position, then export as single-color or multi-color 3MF for 3D printing.
+        </div>
+
         {/* 3D Model */}
         <div style={{ marginBottom: '16px' }}>
           <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
@@ -621,7 +673,7 @@ export function LogoCustomizerPage() {
                       fontWeight: params.mode === m ? 600 : 400,
                     }}
                   >
-                    {m === 'emboss' ? 'Emboss (凸)' : 'Deboss (凹)'}
+                    {m === 'emboss' ? 'Emboss' : 'Deboss'}
                   </button>
                 ))}
               </div>
@@ -665,8 +717,8 @@ export function LogoCustomizerPage() {
               <ParamSlider
                 label="X offset"
                 value={params.offsetX}
-                min={-20}
-                max={20}
+                min={-offsetRange}
+                max={offsetRange}
                 step={0.5}
                 unit="mm"
                 onChange={(v) => setParams((p) => ({ ...p, offsetX: v }))}
@@ -677,8 +729,8 @@ export function LogoCustomizerPage() {
               <ParamSlider
                 label="Y offset"
                 value={params.offsetY}
-                min={-20}
-                max={20}
+                min={-offsetRange}
+                max={offsetRange}
                 step={0.5}
                 unit="mm"
                 onChange={(v) => setParams((p) => ({ ...p, offsetY: v }))}
@@ -772,8 +824,8 @@ export function LogoCustomizerPage() {
               ? {
                   scaleMm: actualScaleMm,
                   rotationDeg: params.rotationDeg,
-                  offsetX: params.offsetX,
-                  offsetY: params.offsetY,
+                  offsetX: adjustedOffsetX,
+                  offsetY: adjustedOffsetY,
                   mode: params.mode,
                 }
               : null

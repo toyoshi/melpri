@@ -8,8 +8,8 @@ function App() {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
       <AppHeader />
       <Routes>
-        <Route path="/" element={<LogoCustomizerPage />} />
-        <Route path="/slit-generator" element={<SlitGeneratorPage />} />
+        <Route path="/" element={<SlitGeneratorPage />} />
+        <Route path="/logo-customizer" element={<LogoCustomizerPage />} />
       </Routes>
     </div>
   );

@@ -4,9 +4,8 @@
     {
       "name": "dev",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["vite", "--port", "${port}", "--host", "127.0.0.1"],
-      "port": 5173,
-      "autoPort": true
+      "runtimeArgs": ["vite", "--port", "5173", "--host", "127.0.0.1"],
+      "port": 5173
     }
   ]
 }

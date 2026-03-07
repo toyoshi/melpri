@@ -16,9 +16,9 @@ import { extractMeshData, manifoldMeshToGeometry } from '../geometry/meshUtils';
 import { exportThreeMF, downloadBlob } from '../lib/exportThreeMF';
 
 const directionOptions: { value: SlitDirection; label: string }[] = [
-  { value: 'x', label: 'X方向のみ' },
-  { value: 'y', label: 'Y方向のみ' },
-  { value: 'grid', label: '格子状' },
+  { value: 'x', label: 'X only' },
+  { value: 'y', label: 'Y only' },
+  { value: 'grid', label: 'Grid' },
 ];
 
 export function SlitGeneratorPage() {
@@ -178,6 +178,22 @@ export function SlitGeneratorPage() {
           overflowY: 'auto',
         }}
       >
+        {/* Tool description */}
+        <div
+          style={{
+            marginBottom: '16px',
+            padding: '10px',
+            backgroundColor: '#e3f2fd',
+            borderRadius: '6px',
+            fontSize: '12px',
+            lineHeight: '1.5',
+            color: '#333',
+          }}
+        >
+          Generate grid or directional slit patterns on flat faces of 3D models.
+          Slits help prevent warping during FDM 3D printing. Upload a model, select a face, adjust parameters, and download the result as 3MF.
+        </div>
+
         {/* 3D Model */}
         <div style={{ marginBottom: '16px' }}>
           <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
@@ -307,7 +323,7 @@ export function SlitGeneratorPage() {
               </div>
 
               <ParamSlider
-                label="Depth (深さ)"
+                label="Depth"
                 value={params.depth}
                 min={SLIT_RANGES.depth.min}
                 max={SLIT_RANGES.depth.max}
@@ -317,7 +333,7 @@ export function SlitGeneratorPage() {
               />
 
               <ParamSlider
-                label="Width (幅)"
+                label="Width"
                 value={params.width}
                 min={SLIT_RANGES.width.min}
                 max={SLIT_RANGES.width.max}
@@ -327,7 +343,7 @@ export function SlitGeneratorPage() {
               />
 
               <ParamSlider
-                label="Spacing (間隔)"
+                label="Spacing"
                 value={params.spacing}
                 min={SLIT_RANGES.spacing.min}
                 max={SLIT_RANGES.spacing.max}
@@ -337,7 +353,7 @@ export function SlitGeneratorPage() {
               />
 
               <ParamSlider
-                label="Margin (端部)"
+                label="Margin"
                 value={params.margin}
                 min={SLIT_RANGES.margin.min}
                 max={SLIT_RANGES.margin.max}
