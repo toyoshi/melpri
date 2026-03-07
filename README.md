@@ -1,5 +1,7 @@
 # Melpri
 
+<img width="1397" height="945" alt="image" src="https://github.com/user-attachments/assets/43f53669-22ca-4eda-a785-7808106d06f9" />
+
 Browser-based 3D product generator. Upload a 3D model, select a face, and generate warp-prevention slits or emboss/deboss logos — all in the browser, no backend required.
 
 **Core tech**: SVG → 3D boolean operations via [manifold-3d](https://github.com/elalish/manifold) (WASM) + [Three.js](https://threejs.org/)
