@@ -408,8 +408,6 @@ export function autoDetectLargestFace(
     tmpV.fromBufferAttribute(position, i);
     bbox.expandByPoint(tmpV);
   }
-  const bboxSize = bbox.getSize(new THREE.Vector3());
-
   // For each candidate, compute centroid along its normal direction
   // Exterior faces will be near the bounding box edges
   const scored = candidates.map((c) => {
