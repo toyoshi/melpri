@@ -15,6 +15,7 @@
     "manifold-3d": "^3.3.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "react-router-dom": "^7.13.1",
     "svg-path-properties": "^2.0.2",
     "svgpath": "^2.6.0",
     "three": "^0.183.2"

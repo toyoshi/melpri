@@ -2,21 +2,22 @@ import * as THREE from 'three';
 import { mergeVertices, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /**
- * Extract a clean indexed geometry from a Three.js Group (loaded from 3MF).
- * Merges all child meshes, deduplicates vertices, and returns
- * positions + indices suitable for Manifold.
+ * Extract a clean indexed geometry from a Three.js Group.
+ * Merges all child meshes, deduplicates vertices for non-indexed (STL) geometry,
+ * and returns positions + indices suitable for Manifold.
  */
 export function extractMeshData(group: THREE.Group): {
   positions: Float32Array;
   indices: Uint32Array;
 } {
   const geometries: THREE.BufferGeometry[] = [];
+  let needsMergeVertices = false;
 
   group.traverse((child) => {
     if (child instanceof THREE.Mesh && child.geometry) {
-      // Clone and apply world transform
       const geo = child.geometry.clone();
       geo.applyMatrix4(child.matrixWorld);
+      if (!geo.index) needsMergeVertices = true;
       geometries.push(geo);
     }
   });
@@ -30,17 +31,24 @@ export function extractMeshData(group: THREE.Group): {
   if (geometries.length === 1) {
     merged = geometries[0];
   } else {
-    // Ensure all have index
+    // Ensure all have index for merging
     for (const geo of geometries) {
       if (!geo.index) {
-        const positions = geo.attributes.position;
-        const indices = new Uint32Array(positions.count);
-        for (let i = 0; i < positions.count; i++) indices[i] = i;
-        geo.setIndex(new THREE.BufferAttribute(indices, 1));
+        const count = geo.attributes.position.count;
+        const idx = new Uint32Array(count);
+        for (let i = 0; i < count; i++) idx[i] = i;
+        geo.setIndex(new THREE.BufferAttribute(idx, 1));
       }
     }
-    const mergedRaw = mergeGeometries(geometries);
-    merged = mergedRaw ? mergeVertices(mergedRaw) : mergeGeometriesManual(geometries);
+    const mergedRaw = mergeGeometries(geometries) ?? mergeGeometriesManual(geometries);
+    if (needsMergeVertices) {
+      const attrs = Object.keys(mergedRaw.attributes).filter(k => k !== 'position');
+      for (const attr of attrs) mergedRaw.deleteAttribute(attr);
+      merged = mergeVertices(mergedRaw, 1e-4);
+      needsMergeVertices = false;
+    } else {
+      merged = mergedRaw;
+    }
   }
 
   // Ensure indexed
@@ -49,17 +57,20 @@ export function extractMeshData(group: THREE.Group): {
     const idx = new Uint32Array(count);
     for (let i = 0; i < count; i++) idx[i] = i;
     merged.setIndex(new THREE.BufferAttribute(idx, 1));
+    needsMergeVertices = true;
   }
 
-  // Merge vertices to remove duplicates (critical for watertight mesh)
-  // STL files store each triangle independently with separate vertex copies,
-  // so a higher tolerance (1e-2 = 0.01mm) is needed to reliably merge them
-  merged = mergeVertices(merged, 1e-2);
-  merged.computeVertexNormals();
-
-  console.log(`Mesh extracted: ${merged.attributes.position.count} verts, ${merged.index ? merged.index.count / 3 : '?'} tris`);
+  // Only merge vertices for non-indexed geometries (STL).
+  // Already-indexed geometries (3MF) don't need this.
+  if (needsMergeVertices) {
+    const attrs = Object.keys(merged.attributes).filter(k => k !== 'position');
+    for (const attr of attrs) merged.deleteAttribute(attr);
+    merged = mergeVertices(merged, 1e-4);
+  }
 
   const posAttr = merged.attributes.position;
+  const indexAttr = merged.index!;
+
   const positions = new Float32Array(posAttr.count * 3);
   for (let i = 0; i < posAttr.count; i++) {
     positions[i * 3] = posAttr.getX(i);
@@ -67,10 +78,12 @@ export function extractMeshData(group: THREE.Group): {
     positions[i * 3 + 2] = posAttr.getZ(i);
   }
 
-  const indexAttr = merged.index!;
+  // Use direct array access — BufferAttribute.getComponent(i) requires 2 args;
+  // with 1 arg it silently returns undefined, which Uint32Array converts to 0.
+  const rawIndices = indexAttr.array;
   const indices = new Uint32Array(indexAttr.count);
   for (let i = 0; i < indexAttr.count; i++) {
-    indices[i] = indexAttr.getX(i);
+    indices[i] = rawIndices[i];
   }
 
   return { positions, indices };
@@ -93,8 +106,9 @@ function mergeGeometriesManual(
     }
 
     if (geo.index) {
+      const idxArray = geo.index.array;
       for (let i = 0; i < geo.index.count; i++) {
-        indices.push(geo.index.getX(i) + vertexOffset);
+        indices.push(idxArray[i] + vertexOffset);
       }
     } else {
       for (let i = 0; i < posAttr.count; i++) {

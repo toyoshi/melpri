@@ -2,6 +2,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
+
 import type { PrintPlane, TemplateMeta } from '../types/template';
 import {
   findHitPlane,
@@ -35,6 +36,8 @@ interface Viewer3DProps {
   logoGeometry: THREE.BufferGeometry | null;
   /** Boolean-merged geometry (shown after adjustment settles) */
   mergedGeometry?: THREE.BufferGeometry | null;
+  /** Line segments for slit preview overlay */
+  previewLines?: THREE.BufferGeometry | null;
 }
 
 export function Viewer3D({
@@ -50,6 +53,7 @@ export function Viewer3D({
   logoParams,
   logoGeometry,
   mergedGeometry,
+  previewLines,
 }: Viewer3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<{
@@ -63,6 +67,8 @@ export function Viewer3D({
     logoHelpers: THREE.Object3D[];
     logoMesh: THREE.Mesh | null;
     mergedMesh: THREE.Mesh | null;
+    mergedEdges: THREE.LineSegments | null;
+    slitPreviewLines: THREE.LineSegments | null;
     raycaster: THREE.Raycaster;
     mouse: THREE.Vector2;
   } | null>(null);
@@ -116,6 +122,8 @@ export function Viewer3D({
       logoHelpers: [],
       logoMesh: null,
       mergedMesh: null,
+      mergedEdges: null,
+      slitPreviewLines: null,
       raycaster: new THREE.Raycaster(),
       mouse: new THREE.Vector2(),
     };
@@ -387,6 +395,29 @@ export function Viewer3D({
       if (ctx.logoMesh) ctx.logoMesh.visible = true;
     }
   }, [mergedGeometry]);
+
+  // Render slit preview lines
+  useEffect(() => {
+    const ctx = sceneRef.current;
+    if (!ctx) return;
+
+    if (ctx.slitPreviewLines) {
+      ctx.scene.remove(ctx.slitPreviewLines);
+      ctx.slitPreviewLines = null;
+    }
+
+    if (previewLines && previewLines.getAttribute('position')) {
+      const material = new THREE.LineBasicMaterial({
+        color: 0xff6600,
+        linewidth: 1,
+        depthTest: false,
+      });
+      const lines = new THREE.LineSegments(previewLines, material);
+      lines.renderOrder = 999;
+      ctx.scene.add(lines);
+      ctx.slitPreviewLines = lines;
+    }
+  }, [previewLines]);
 
   // Click handler
   const handleClick = useCallback(

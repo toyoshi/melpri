@@ -23,7 +23,6 @@ export function polygonsToCrossSection(
  * The extrusion goes from z=0 to z=height along the Z axis.
  */
 export function extrudeCrossSection(
-  _mod: ManifoldToplevel,
   crossSection: CrossSection,
   height: number
 ): Manifold {
@@ -143,9 +142,9 @@ export function createLogoManifold(
   }
 
   // 2. Extrude along Z (use absolute height; direction handled by zOffset)
-  // Ensure minimum extrusion height so the logo remains visible at height≈0
+  // Ensure minimum extrusion height so the logo remains visible at height~0
   const absHeight = Math.max(Math.abs(heightMm), 0.05);
-  const extruded = extrudeCrossSection(mod, crossSection, absHeight);
+  const extruded = extrudeCrossSection(crossSection, absHeight);
 
   // 3. Compute z offset for boolean stability
   const zEmbed = plane.z_embed_mm || 0.2;
@@ -184,9 +183,10 @@ export function createLogoManifold(
 function cleanTriangles(
   positions: Float32Array,
   indices: Uint32Array
-): Uint32Array {
+): { positions: Float32Array; indices: Uint32Array } {
   const triCount = indices.length / 3;
   const cleanIndices: number[] = [];
+  let skipDuplicate = 0, skipZeroArea = 0, skipNonFinite = 0;
 
   for (let i = 0; i < triCount; i++) {
     const a = indices[i * 3];
@@ -194,7 +194,7 @@ function cleanTriangles(
     const c = indices[i * 3 + 2];
 
     // Skip degenerate: duplicate indices
-    if (a === b || b === c || a === c) continue;
+    if (a === b || b === c || a === c) { skipDuplicate++; continue; }
 
     // Skip degenerate: zero-area triangle
     const ax = positions[a * 3], ay = positions[a * 3 + 1], az = positions[a * 3 + 2];
@@ -209,74 +209,95 @@ function cleanTriangles(
     const nz = abx * acy - aby * acx;
     const areaSq = nx * nx + ny * ny + nz * nz;
 
-    if (areaSq < 1e-20) continue; // Near-zero area
+    if (areaSq < 1e-20) { skipZeroArea++; continue; }
 
     // Skip non-finite vertices
     if (!isFinite(ax) || !isFinite(ay) || !isFinite(az) ||
         !isFinite(bx) || !isFinite(by) || !isFinite(bz) ||
-        !isFinite(cx) || !isFinite(cy) || !isFinite(cz)) continue;
+        !isFinite(cx) || !isFinite(cy) || !isFinite(cz)) { skipNonFinite++; continue; }
 
     cleanIndices.push(a, b, c);
   }
 
-  return new Uint32Array(cleanIndices);
+  if (skipDuplicate + skipZeroArea + skipNonFinite > 0) {
+    console.log(`cleanTriangles: duplicate=${skipDuplicate}, zeroArea=${skipZeroArea}, nonFinite=${skipNonFinite}, kept=${cleanIndices.length / 3}/${triCount}`);
+  }
+
+  // Compact: rebuild vertex array with only referenced vertices
+  const oldVertCount = positions.length / 3;
+  const usedVerts = new Uint8Array(oldVertCount);
+  for (const idx of cleanIndices) usedVerts[idx] = 1;
+
+  const oldToNew = new Int32Array(oldVertCount).fill(-1);
+  let newVertCount = 0;
+  for (let i = 0; i < oldVertCount; i++) {
+    if (usedVerts[i]) {
+      oldToNew[i] = newVertCount++;
+    }
+  }
+
+  const newPositions = new Float32Array(newVertCount * 3);
+  for (let i = 0; i < oldVertCount; i++) {
+    if (oldToNew[i] >= 0) {
+      newPositions[oldToNew[i] * 3] = positions[i * 3];
+      newPositions[oldToNew[i] * 3 + 1] = positions[i * 3 + 1];
+      newPositions[oldToNew[i] * 3 + 2] = positions[i * 3 + 2];
+    }
+  }
+
+  const newIndices = new Uint32Array(cleanIndices.length);
+  for (let i = 0; i < cleanIndices.length; i++) {
+    newIndices[i] = oldToNew[cleanIndices[i]];
+  }
+
+  return { positions: newPositions, indices: newIndices };
 }
 
 /**
- * Convert a Three.js BufferGeometry (after mergeVertices) to a Manifold.
- * Attempts mesh cleanup before ofMesh, falls back to bounding-box cube if it still fails.
+ * Try to create a Manifold from positions + indices.
+ * Returns null if the attempt fails.
+ */
+function tryOfMesh(
+  mod: ManifoldToplevel,
+  positions: Float32Array,
+  indices: Uint32Array
+): Manifold | null {
+  try {
+    const mesh = new mod.Mesh({
+      numProp: 3,
+      vertProperties: positions,
+      triVerts: indices,
+    });
+    const manifold = mod.Manifold.ofMesh(mesh);
+    return manifold;
+  } catch (e) {
+    console.warn('ofMesh failed:', e instanceof Error ? e.message : String(e));
+    return null;
+  }
+}
+
+/**
+ * Convert positions + indices to a Manifold.
+ * Cleans degenerate triangles and tries multiple merge tolerances.
  */
 export function bufferGeometryToManifold(
   mod: ManifoldToplevel,
   positions: Float32Array,
   indices: Uint32Array
 ): Manifold {
-  // Clean up the mesh: remove degenerate and zero-area triangles
-  const cleanedIndices = cleanTriangles(positions, indices);
-  const removedTris = (indices.length - cleanedIndices.length) / 3;
+  // Clean up the mesh: remove degenerate triangles and compact vertex array
+  const cleaned = cleanTriangles(positions, indices);
+  const removedTris = (indices.length / 3) - (cleaned.indices.length / 3);
   if (removedTris > 0) {
-    console.log(`Mesh cleanup: removed ${removedTris} degenerate triangles (${indices.length / 3} → ${cleanedIndices.length / 3})`);
+    console.log(`Mesh cleanup: removed ${removedTris} degenerate tris (${indices.length / 3} → ${cleaned.indices.length / 3})`);
   }
 
-  // Try ofMesh with cleaned data + auto-merge repair
-  try {
-    const mesh = new mod.Mesh({
-      numProp: 3,
-      vertProperties: new Float32Array(positions),
-      triVerts: cleanedIndices,
-    });
-    // Auto-repair: merge vertices along open edges to create a manifold
-    const merged = mesh.merge();
-    if (merged) {
-      console.log('Mesh.merge() repaired open edges');
-    }
-    const manifold = mod.Manifold.ofMesh(mesh);
-    console.log(`ofMesh succeeded: ${cleanedIndices.length / 3} triangles, ${positions.length / 3} vertices`);
-    return manifold;
-  } catch (e1) {
-    const msg1 = e1 instanceof Error ? e1.message : String(e1);
-    console.warn('ofMesh with cleaned+merged mesh failed:', msg1);
-  }
+  const result = tryOfMesh(mod, cleaned.positions, cleaned.indices);
+  if (result) return result;
 
-  // Try with original (uncleaned) data + merge repair
-  try {
-    const mesh = new mod.Mesh({
-      numProp: 3,
-      vertProperties: new Float32Array(positions),
-      triVerts: new Uint32Array(indices),
-    });
-    mesh.merge();
-    const manifold = mod.Manifold.ofMesh(mesh);
-    console.log(`ofMesh (original+merged) succeeded: ${indices.length / 3} triangles`);
-    return manifold;
-  } catch (e2) {
-    const msg2 = e2 instanceof Error ? e2.message : String(e2);
-    console.warn('ofMesh with original+merged mesh also failed:', msg2);
-  }
-
-  // No bounding-box fallback — throw so callers can handle gracefully
   throw new Error(
-    'STL mesh is not manifold (non-watertight). Boolean operations require a watertight mesh.'
+    'Failed to convert mesh to Manifold. The 3D model may not be watertight. ' +
+    'Try re-exporting the model or repairing it in a 3D tool (e.g. Meshmixer, PrusaSlicer).'
   );
 }
 

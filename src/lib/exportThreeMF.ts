@@ -21,12 +21,14 @@ function buildMeshObjectXml(
 
   const verticesXml: string[] = [];
   for (let i = 0; i < vertCount; i++) {
-    const x = vertProperties[i * numProp];
-    const y = vertProperties[i * numProp + 1];
-    const z = vertProperties[i * numProp + 2];
+    let x = vertProperties[i * numProp];
+    let y = vertProperties[i * numProp + 1];
+    let z = vertProperties[i * numProp + 2];
+    // Replace non-finite values with 0 to maintain index alignment.
+    // Skipping vertices would shift indices and corrupt triangle references.
     if (!isFinite(x) || !isFinite(y) || !isFinite(z)) {
-      console.warn(`Skipping non-finite vertex ${i}: ${x}, ${y}, ${z}`);
-      continue;
+      console.warn(`Replacing non-finite vertex ${i}: ${x}, ${y}, ${z} → 0,0,0`);
+      x = 0; y = 0; z = 0;
     }
     verticesXml.push(`        <vertex x="${x.toFixed(6)}" y="${y.toFixed(6)}" z="${z.toFixed(6)}" />`);
   }
